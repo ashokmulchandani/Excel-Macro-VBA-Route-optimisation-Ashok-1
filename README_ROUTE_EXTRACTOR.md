@@ -30,14 +30,23 @@ sheet in the Inspections Data workbook.
 
 1. Paste the day's WMS export into `M DATA` (as usual).
 2. Press `Alt+F8` and run **ExtractRouteSheet**:
+   - Start address - default `Waitara NSW` (any format: suburb, suburb +
+     postcode, full address). Leave BLANK for manual mode (no reordering,
+     distances stay blank for hand-filling).
+   - Keep suburbs together? - Yes = suburb by suburb like your current
+     routes, No = one continuous chain.
    - Sheet name - pre-filled as today's `ddMMyyROUTE`, overtype to change
    - Region - Macarthur / Inner City / Illawarra / ALL
    - Completed only? - Yes / No
-3. The new sheet has the route columns (Sequence, Order Number, Address,
-   Building Suburb, Approx. Distance from Previous Stop, JOB DESCRIPTION,
-   APPOINTMENT), sorted by suburb, street, street number and unit.
-   Reorder suburb blocks into the route and fill Distance / APPOINTMENT
-   by hand as usual.
+3. The macro geocodes every address (free OpenStreetMap, cached in the
+   hidden `_GEO_CACHE` sheet), orders the jobs nearest-neighbour from
+   the start point, and fills the Distance column automatically:
+   driving km from the previous stop (free OSRM routing; `~` prefix =
+   straight-line fallback). The first row shows `X km from <start>`.
+4. Fill APPOINTMENT by hand as usual (e.g. 1130-12, LFT MSG, IAR).
+
+First run takes ~4-5 minutes for ~110 jobs (the free geocoder allows
+1 request/second); later runs reuse the cache and are much faster.
 
 Also available: **PrepAuditSheet** - runs on the active audit list sheet and
 does what the old recorded AUDITSORT macros did (inserts NOTES/SORT columns,

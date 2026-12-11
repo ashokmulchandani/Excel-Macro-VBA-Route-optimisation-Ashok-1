@@ -19,6 +19,23 @@ Public Sub ExtractRouteSheet()
     Dim wb As Workbook
     Set wb = GetDataWorkbook()
     If wb Is Nothing Then Exit Sub
+
+    Dim startAddr As String
+    startAddr = InputBox("START address or suburb for auto-routing (e.g. Waitara NSW):" & vbCrLf & _
+                         "Leave BLANK to skip auto-routing - distances stay blank for manual fill.", _
+                         "Route extractor", "Waitara NSW")
+    If StrPtr(startAddr) = 0 Then Exit Sub          ' Cancel pressed
+    startAddr = Trim$(startAddr)
+
+    Dim groupSuburbs As Boolean
+    groupSuburbs = True
+    If Len(startAddr) > 0 Then
+        groupSuburbs = (MsgBox("Keep suburbs together when routing?" & vbCrLf & _
+                               "Yes = suburb by suburb, like your current routes" & vbCrLf & _
+                               "No  = one continuous chain over all jobs", _
+                               vbYesNo + vbQuestion, "Route extractor") = vbYes)
+    End If
+
     Dim sheetName As String
     sheetName = InputBox("Output sheet name (e.g. 261208ROUTE):", _
                          "Route extractor", Format(Date, "ddmmyy") & "ROUTE")
@@ -39,7 +56,7 @@ Public Sub ExtractRouteSheet()
                             "No  = all statuses", _
                             vbYesNo + vbQuestion, "Route extractor") = vbYes)
 
-    If ExtractRouteCore(wb, sheetName, region, completedOnly) Then
+    If ExtractRouteCore(wb, sheetName, region, completedOnly, False, startAddr, groupSuburbs) Then
         If MsgBox("Save the workbook now?", vbYesNo + vbQuestion, "Route extractor") = vbYes Then
             wb.Save
         End If
@@ -48,7 +65,9 @@ End Sub
 
 Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String, _
                               ByVal region As String, ByVal completedOnly As Boolean, _
-                              Optional ByVal quiet As Boolean = False) As Boolean
+                              Optional ByVal quiet As Boolean = False, _
+                              Optional ByVal startAddr As String = "", _
+                              Optional ByVal groupSuburbs As Boolean = True) As Boolean
     On Error GoTo fail
     TraceLog "ExtractRouteCore start: sheet=" & sheetName & " region=" & region & " completedOnly=" & completedOnly
     Application.ScreenUpdating = False
@@ -187,6 +206,12 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
         .Apply
     End With
     TraceLog "sort done"
+
+    ' --- v2: auto-route (order jobs by nearest-neighbour from the start
+    ' point and fill the Distance column with driving km) ---
+    If Len(startAddr) > 0 Then
+        AutoRoute wb, wsOut, n, startAddr, groupSuburbs, quiet
+    End If
 
     ' --- sequence numbers, then drop helper columns ---
     For i = 2 To n + 1
@@ -387,6 +412,339 @@ fail:
         MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Prep audit sheet"
     End If
 End Sub
+
+'===============================================================
+' v2: auto-routing. Orders the stops nearest-neighbour from the
+' start point and fills the Distance column with approximate
+' driving km (free OSRM routing; falls back to straight-line km).
+' Geocoding uses free OpenStreetMap Nominatim with a hidden
+' cache sheet so repeat runs are fast.
+'===============================================================
+
+Private Sub AutoRoute(ByVal wb As Workbook, ByVal ws As Worksheet, ByVal n As Long, _
+                      ByVal startAddr As String, ByVal groupSuburbs As Boolean, _
+                      ByVal quiet As Boolean)
+    On Error GoTo fail
+    Application.StatusBar = "Auto-route: reading rows..."
+    Application.Cursor = xlWait
+
+    Dim arr As Variant
+    arr = ws.Range("A2").Resize(n, 11).Value2
+
+    ' --- geocode the start point ---
+    Dim sLat As Double, sLon As Double
+    If Not GeoCodeCached(wb, startAddr & ", Australia", sLat, sLon) Then
+        WarnOrRaise quiet, "Could not find the start point """ & startAddr & """. " & _
+                    "Check the spelling (e.g. Waitara NSW 2077), or leave the start blank for manual mode.", _
+                    "Route extractor"
+        Application.StatusBar = False
+        Application.Cursor = xlDefault
+        Exit Sub
+    End If
+
+    ' --- geocode every stop ---
+    Dim lat() As Double, lon() As Double, ok() As Boolean
+    ReDim lat(1 To n), lon(1 To n), ok(1 To n)
+    Dim i As Long, j As Long, q As String
+    Dim okCnt As Long
+    okCnt = 0
+    For i = 1 To n
+        q = Trim$(CStr(arr(i, 3))) & ", " & Trim$(CStr(arr(i, 4))) & ", NSW, Australia"
+        ok(i) = GeoCodeCached(wb, q, lat(i), lon(i))
+        If Not ok(i) Then
+            ' fallback: suburb-level lookup so the stop still gets routed
+            ok(i) = GeoCodeCached(wb, Trim$(CStr(arr(i, 4))) & ", NSW, Australia", lat(i), lon(i))
+        End If
+        If ok(i) Then okCnt = okCnt + 1
+        If i Mod 5 = 0 Then
+            Application.StatusBar = "Auto-route: geocoding " & i & " of " & n
+        End If
+        DoEvents
+    Next i
+    TraceLog "autoroute: geocoded " & okCnt & " of " & n
+
+    ' --- build the visit order (nearest neighbour) ---
+    Dim order() As Long
+    ReDim order(1 To n)
+    Dim used() As Boolean
+    ReDim used(1 To n)
+    Dim cnt As Long
+    cnt = 0
+    Dim curLat As Double, curLon As Double
+    curLat = sLat
+    curLon = sLon
+
+    If groupSuburbs Then
+        ' suburb by suburb: nearest block first, nearest-neighbour inside each block
+        Dim suburbs As Collection
+        Set suburbs = New Collection
+        Dim key As String, sb As Long
+        For i = 1 To n
+            key = CStr(arr(i, 8))
+            On Error Resume Next
+            suburbs.Add key, key
+            On Error GoTo fail
+        Next i
+        Dim bestS As Long, bestStart As Long, bestD As Double, d As Double
+        Dim nearIdx As Long, nearD As Double, idx As Long
+        Do While suburbs.Count > 0
+            bestD = -1
+            bestS = 0
+            For sb = 1 To suburbs.Count
+                key = suburbs.Item(sb)
+                nearD = -1
+                nearIdx = 0
+                For i = 1 To n
+                    If Not used(i) And ok(i) And StrComp(CStr(arr(i, 8)), key, vbTextCompare) = 0 Then
+                        d = HavKm(curLat, curLon, lat(i), lon(i))
+                        If nearD < 0 Or d < nearD Then
+                            nearD = d
+                            nearIdx = i
+                        End If
+                    End If
+                Next i
+                If nearD >= 0 Then
+                    If bestD < 0 Or nearD < bestD Then
+                        bestD = nearD
+                        bestS = sb
+                        bestStart = nearIdx
+                    End If
+                End If
+            Next sb
+            If bestS = 0 Then Exit Do
+            key = suburbs.Item(bestS)
+            suburbs.Remove bestS
+            idx = bestStart
+            Do While idx > 0
+                used(idx) = True
+                cnt = cnt + 1
+                order(cnt) = idx
+                curLat = lat(idx)
+                curLon = lon(idx)
+                idx = 0
+                nearD = -1
+                For i = 1 To n
+                    If Not used(i) And ok(i) And StrComp(CStr(arr(i, 8)), key, vbTextCompare) = 0 Then
+                        d = HavKm(curLat, curLon, lat(i), lon(i))
+                        If nearD < 0 Or d < nearD Then
+                            nearD = d
+                            idx = i
+                        End If
+                    End If
+                Next i
+            Loop
+        Loop
+    Else
+        ' one continuous nearest-neighbour chain over all stops
+        Dim bestIdx As Long
+        Do While cnt < n
+            bestD = -1
+            bestIdx = 0
+            For i = 1 To n
+                If Not used(i) And ok(i) Then
+                    d = HavKm(curLat, curLon, lat(i), lon(i))
+                    If bestD < 0 Or d < bestD Then
+                        bestD = d
+                        bestIdx = i
+                    End If
+                End If
+            Next i
+            If bestIdx = 0 Then Exit Do
+            used(bestIdx) = True
+            cnt = cnt + 1
+            order(cnt) = bestIdx
+            curLat = lat(bestIdx)
+            curLon = lon(bestIdx)
+        Loop
+    End If
+
+    ' stops that could not be geocoded: insert each one right after the
+    ' last routed stop of its own suburb, so suburb blocks stay intact
+    Dim fin As Collection
+    Set fin = New Collection
+    Dim p As Long
+    For i = 1 To cnt
+        fin.Add order(i)
+    Next i
+    For i = 1 To n
+        If Not used(i) Then
+            Dim ins As Long
+            ins = 0
+            For p = 1 To fin.Count
+                If StrComp(CStr(arr(fin.Item(p), 8)), CStr(arr(i, 8)), vbTextCompare) = 0 Then ins = p
+            Next p
+            If ins = 0 Then
+                fin.Add i
+            Else
+                fin.Add i, , , ins
+            End If
+        End If
+    Next i
+    ReDim order(1 To fin.Count)
+    For i = 1 To fin.Count
+        order(i) = fin.Item(i)
+    Next i
+
+    ' --- rebuild rows in visit order and fill the Distance column ---
+    Dim newArr As Variant
+    ReDim newArr(1 To n, 1 To 11)
+    Dim src As Long, km As Double, isOsm As Boolean
+    For i = 1 To n
+        src = order(i)
+        For j = 1 To 11
+            newArr(i, j) = arr(src, j)
+        Next j
+        If i = 1 Then
+            If ok(src) Then
+                km = DriveKm(sLat, sLon, lat(src), lon(src), isOsm)
+                newArr(i, 5) = IIf(isOsm, "", "~") & Format(km, "0.0") & " km from " & startAddr
+            End If
+        Else
+            If ok(src) And ok(order(i - 1)) Then
+                km = DriveKm(lat(order(i - 1)), lon(order(i - 1)), lat(src), lon(src), isOsm)
+                If km < 0.05 Then
+                    newArr(i, 5) = "0 km"
+                Else
+                    newArr(i, 5) = IIf(isOsm, "", "~") & Format(km, "0.0") & " km"
+                End If
+            End If
+        End If
+        If i Mod 10 = 0 Then
+            Application.StatusBar = "Auto-route: driving distances " & i & " of " & n
+        End If
+        DoEvents
+    Next i
+
+    ws.Range("A2").Resize(n, 11).Value = newArr
+
+    ' array writes coerce numeric-looking strings - re-apply text fix
+    For i = 1 To n
+        ws.Cells(i + 1, 2).Value = "'" & CStr(newArr(i, 2))
+        ws.Cells(i + 1, 11).Value = "'" & CStr(newArr(i, 11))
+    Next i
+
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    Exit Sub
+fail:
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    WarnOrRaise quiet, "Auto-route skipped: " & Err.Description & vbCrLf & _
+                "The sheet keeps the sorted list with blank distances.", "Route extractor"
+End Sub
+
+' Geocodes an address via free OpenStreetMap Nominatim (max 1 request
+' per second). Results are cached in the hidden sheet "_GEO_CACHE" of
+' the data workbook so daily re-runs skip already-known addresses.
+Private Function GeoCodeCached(ByVal wb As Workbook, ByVal query As String, _
+                               ByRef lat As Double, ByRef lon As Double) As Boolean
+    On Error GoTo fail
+    Dim wsCache As Worksheet, c As Long
+    On Error Resume Next
+    Set wsCache = wb.Worksheets("_GEO_CACHE")
+    On Error GoTo fail
+    If Not wsCache Is Nothing Then
+        For c = 2 To wsCache.Cells(wsCache.Rows.Count, 1).End(xlUp).Row
+            If StrComp(CStr(wsCache.Cells(c, 1).Value2), query, vbTextCompare) = 0 Then
+                lat = CDbl(wsCache.Cells(c, 2).Value2)
+                lon = CDbl(wsCache.Cells(c, 3).Value2)
+                GeoCodeCached = True
+                Exit Function
+            End If
+        Next c
+    End If
+
+    Dim resp As String, re As Object, m As Object
+    resp = HttpGet("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=au&q=" & _
+                   Application.WorksheetFunction.EncodeURL(query))
+    If Len(resp) = 0 Then
+        Application.Wait Now + TimeSerial(0, 0, 2)
+        resp = HttpGet("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=au&q=" & _
+                       Application.WorksheetFunction.EncodeURL(query))
+    End If
+    Application.Wait Now + TimeSerial(0, 0, 1)   ' Nominatim usage policy: 1 request/sec
+    If Len(resp) = 0 Then Exit Function
+
+    Set re = CreateObject("VBScript.RegExp")
+    re.Pattern = """lat"":""(-?\d+\.?\d*)"",""lon"":""(-?\d+\.?\d*)"""
+    Set m = re.Execute(resp)
+    If m.Count = 0 Then Exit Function
+
+    lat = CDbl(m(0).SubMatches(0))
+    lon = CDbl(m(0).SubMatches(1))
+
+    If wsCache Is Nothing Then
+        Set wsCache = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+        wsCache.Name = "_GEO_CACHE"
+        wsCache.Visible = xlSheetVeryHidden
+        wsCache.Cells(1, 1).Value = "Query"
+        wsCache.Cells(1, 2).Value = "Lat"
+        wsCache.Cells(1, 3).Value = "Lon"
+    End If
+    Dim r As Long
+    r = wsCache.Cells(wsCache.Rows.Count, 1).End(xlUp).Row + 1
+    wsCache.Cells(r, 1).Value = query
+    wsCache.Cells(r, 2).Value = lat
+    wsCache.Cells(r, 3).Value = lon
+
+    GeoCodeCached = True
+    Exit Function
+fail:
+    GeoCodeCached = False
+End Function
+
+' Approximate driving distance in km via the free OSRM routing server.
+' Falls back to straight-line (haversine) km when the request fails.
+Private Function DriveKm(ByVal lat1 As Double, ByVal lon1 As Double, _
+                         ByVal lat2 As Double, ByVal lon2 As Double, _
+                         ByRef isOsm As Boolean) As Double
+    isOsm = False
+    Dim url As String, resp As String, re As Object, m As Object
+    url = "https://router.project-osrm.org/route/v1/driving/" & _
+          Replace(Format(lon1, "0.000000"), ",", ".") & "," & Replace(Format(lat1, "0.000000"), ",", ".") & ";" & _
+          Replace(Format(lon2, "0.000000"), ",", ".") & "," & Replace(Format(lat2, "0.000000"), ",", ".") & _
+          "?overview=false"
+    resp = HttpGet(url)
+    If Len(resp) > 0 Then
+        Set re = CreateObject("VBScript.RegExp")
+        re.Pattern = """distance"":(\d+(?:\.\d+)?)"
+        Set m = re.Execute(resp)
+        If m.Count > 0 Then
+            DriveKm = CDbl(m(0).SubMatches(0)) / 1000
+            isOsm = True
+            Exit Function
+        End If
+    End If
+    DriveKm = HavKm(lat1, lon1, lat2, lon2)
+End Function
+
+' Straight-line distance between two GPS points, in km.
+Private Function HavKm(ByVal lat1 As Double, ByVal lon1 As Double, _
+                       ByVal lat2 As Double, ByVal lon2 As Double) As Double
+    Const PI As Double = 3.14159265358979
+    Dim p1 As Double, p2 As Double, dp As Double, dl As Double, a As Double
+    p1 = lat1 * PI / 180
+    p2 = lat2 * PI / 180
+    dp = (lon2 - lon1) * PI / 180
+    dl = (lat2 - lat1) * PI / 180
+    a = Sin(dl / 2) ^ 2 + Cos(p1) * Cos(p2) * Sin(dp / 2) ^ 2
+    HavKm = 6371 * 2 * Atn(Sqr(a) / Sqr(1 - a))
+End Function
+
+' Simple HTTP GET with timeouts; returns "" on any failure.
+Private Function HttpGet(ByVal url As String) As String
+    On Error GoTo fail
+    Dim http As Object
+    Set http = CreateObject("WinHttp.WinHttpRequest.5.1")
+    http.SetTimeouts 10000, 10000, 20000, 30000
+    http.Open "GET", url, False
+    http.setRequestHeader "User-Agent", "DownerRoutePlanner/1.0 (personal daily use)"
+    http.Send
+    HttpGet = http.ResponseText
+    Exit Function
+fail:
+    HttpGet = ""
+End Function
 
 '===============================================================
 ' Helpers
