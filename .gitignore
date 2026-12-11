@@ -37,3 +37,8 @@
 #*.[pP][oO][tT][mM]
 #*.[pP][pP][sS]
 #*.[pP][pP][sS][mM]
+
+# Route extractor project: keep daily data files and old macros out of the repo
+*.xlsx
+*.xlsb
+Exsiting_Macro_from_Miguel_Dec_26/

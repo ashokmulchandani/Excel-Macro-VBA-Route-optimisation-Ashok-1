@@ -1,0 +1,136 @@
+================================================================
+HANDOFF - DOWNER Inspections Route Extractor Macro
+Project folder: C:\Users\ashok\OneDrive\NOblox\DOWNER_Excel_Macro_Project_1
+Updated: 11 Dec 2026
+================================================================
+
+1. WHAT WAS ASKED
+   - Build an Excel macro to extract data from the sheet
+     "DATA - don't touch" in "Inspections Data 07 Dec 2026.xlsx"
+     into a daily sheet that looks like "261208ROUTE"
+     (the route template in 251202-DEC 2026.xlsx).
+   - Review Miguel's old macros (Exsiting_Macro_from_Miguel_Dec_26).
+   - Explain how the distance-based route ordering works.
+   - Record ALL instructions/rules in a worksheet called "RULE"
+     inside the Inspections Data workbook.
+   - Generate this handoff txt in the same folder.
+
+2. FILES CREATED (in DOWNER_Excel_Macro_Project_1)
+   - RouteExtractor.bas               = the VBA module (485 lines)
+   - Install_RouteExtractor_Macro.vbs = one-time installer into
+     PERSONAL.XLSB (supports /silent flag for automation)
+   - README_ROUTE_EXTRACTOR.md        = usage + install instructions
+   - Handoff_DOWNER_RouteExtractor.txt = this file
+
+3. DATA FINDINGS (reverse-engineered from the workbooks)
+   - Source sheet "DATA - don't touch": 16 columns, formula-driven
+     (XLOOKUPs into 'All Insps' and direct refs to 'M DATA').
+     Daily flow: paste WMS export into M DATA -> DATA sheet updates.
+     Regions: Inner City (620), Illawarra (557),
+              Macarthur / Southern Highlands (469).
+     Statuses: Valued, Completed, Paid, Closed, Issued, Claimed,
+               Finalised. Job Type always Priority Repairs.
+   - Target "261208ROUTE": 7 columns - Sequence, Order Number,
+     Address, Building Suburb, Approx. Distance from Previous Stop,
+     JOB DESCRIPTION, APPOINTMENT. 110 rows, ALL Macarthur region,
+     ALL Status=Completed (1 row dropped by the planner).
+   - Column mapping: Order Number <- Order_Number, Address <- Address,
+     Building Suburb <- Building Suburb, JOB DESCRIPTION <- Task Title.
+     Sequence auto 1..n. Distance + APPOINTMENT are filled manually.
+
+4. SORT RULE (verified against the real 261208ROUTE)
+   1. Suburb (A-Z), 2. Street name (A-Z), 3. Street number (numeric),
+   4. Unit (text - so 18/81 HAROLD sorts before 3/81 HAROLD, matching
+      the original), 5. Order number (tie-break).
+   Result: 24 of 27 suburb blocks match the real route order EXACTLY.
+   The 3 exceptions are manual planner tweaks: BRADBURY block
+   reordered, NAROOMA block reversed, QUEANBEYAN row 05134517 dropped.
+   Address parsing handles: unit/number ("70/8 KIKORI PL"), UNITS
+   ranges ("UNITS 21-24/17-19 OSULLIVAN RD"), letter units ("F/210
+   CLEVELAND ST", "LG05/50 BELVOIR ST"), number ranges ("40-50
+   BELVOIR ST"), suffixes ("136A LINDESAY ST"). 1644/1646 addresses
+   parse; 2 fallbacks (ELLIOTT AVE, LOT BK2&7 SWANSON ST).
+
+5. HOW THE DISTANCE SORTING WORKS (the user's question)
+   - The route sheet is a greedy "nearest neighbour" chain:
+     the planner starts from a base point (the 261208ROUTE starts
+     "~32 km from Glenmore Park" - the planner's base/depot; the
+     user also mentioned "Waitara NSW" as an alternative start).
+   - First stop = the job nearest to the start point.
+   - Every next stop = the job nearest to the PREVIOUS stop
+     (minimises back-and-forth driving).
+   - Distance column = APPROXIMATE DRIVING km from the previous stop
+     (from Google Maps), written as rough buckets: "~32 km",
+     "~1-3 km", "<1 km", "0 km" (same building).
+   - Suburb blocks appear in route direction, so the whole chain runs
+     e.g. Glenfield -> Macquarie Fields -> Ingleburn -> ... -> Eden
+     (north to south down the coast).
+   - This is currently done BY HAND by the planner. The macro today
+     produces the sorted base list; the planner then drags rows into
+     route order and types distances/appointments.
+
+6. THE TWO MACROS (module RouteExtractor in PERSONAL.XLSB)
+   - ExtractRouteSheet: prompts (sheet name default ddMMyyROUTE,
+     region default Macarthur, Completed-only Yes/No) then creates/
+     refreshes the 7-column route sheet, sorted per rule 4, with
+     Sequence numbered, distance/appointment left blank. Never
+     touches source sheets. Refreshes the sheet if the name exists.
+   - PrepAuditSheet: parameterised replacement for Miguel's six
+     recorded macros (they were day-specific - hardcoded sheet names
+     like 260615 and fixed row counts, so they break on new days).
+     Inserts NOTES/SORT before Alert, sorts suburb->street->number
+     (PRN as extra key), highlights duplicate Order_Number/Address/
+     Task Title, borders, autofilter, frozen header. Works on the
+     active sheet, any name, any row count.
+
+7. INSTALL STATUS
+   - Module installed into PERSONAL.XLSB
+     (AppData\Roaming\Microsoft\Excel\XLSTART) on 11 Dec 2026.
+   - Required user setting: "Trust access to the VBA project object
+     model" (File > Options > Trust Center > Trust Center Settings >
+     Macro Settings) - user enabled this on 11 Dec 2026.
+   - End-to-end test on a workbook copy: see section 9.
+
+8. KNOWN GOTCHAS DISCOVERED DURING INSTALL
+   - Excel started via COM automation does NOT auto-load XLSTART
+     workbooks, so test scripts must open PERSONAL.XLSB explicitly.
+   - Excel automation must set AutomationSecurity=1
+     (msoAutomationSecurityLow) before opening macro workbooks.
+   - Documents folder is OneDrive-redirected
+     (C:\Users\ashok\OneDrive\Documents) - Excel's default file path
+     points there; PERSONAL.XLSB itself lives in AppData XLSTART.
+
+9. TEST RESULTS (final, 11 Dec 2026 - all passed)
+   End-to-end test in real Excel on a copy of the workbook:
+   - Macarthur + Completed only -> 111 rows (route has 110; the extra
+     row 05134517 UNITS 1-6/62 LOWE ST was dropped by the planner)
+   - Inner City + all statuses -> 620 rows (matches source counts)
+   - Illawarra + all statuses -> 557 rows
+   - PrepSheet on a 13-column audit sheet -> NOTES/SORT inserted,
+     sorted, formatted, no errors.
+   Output vs the real 261208ROUTE:
+   - All 110 route rows present with EXACT address/suburb/description
+     matches (0 mismatches)
+   - 24 of 27 suburb blocks in exact route order; the 3 exceptions are
+     the planner's manual tweaks (BRADBURY reorder, NAROOMA reversed,
+     QUEANBEYAN dropped row)
+   - Order numbers keep leading zeros (text), Sequence 1..n,
+     Distance/APPOINTMENT blank for manual fill.
+
+10. NEXT STEPS / IDEAS
+    - AUTO-SEQUENCING v2: automate the nearest-neighbour ordering
+      from a start address (prompt: "Start point (address or depot)").
+      Needs geocoding (address -> lat/long): options are free
+      Nominatim/Photon (no key, ~1 request/sec), Google Maps API
+      (needs key), or Excel's Bing Geography data type. Then compute
+      haversine (straight-line) km between consecutive stops and
+      fill the distance column automatically with buckets like the
+      planner's (~x km / ~1-3 km / <1 km / 0 km). Sequence numbers
+      follow the computed visit order; user can still drag rows.
+    - If wanted, same auto-sequencing for ALL regions at once.
+
+11. RULE SHEET
+    - A "RULE" worksheet has been added to
+      "Inspections Data 07 Dec 2026.xlsx" recording all the rules
+      from this project (source, filters, sort, distance rule,
+      prep rule, macro location, safety rules).
