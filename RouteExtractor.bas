@@ -1438,6 +1438,406 @@ Public Sub SortByDistance(Optional ByVal quiet As Boolean = False)
     End If
 End Sub
 
+'===============================================================
+' AggressiveSORSearch - the aggressive cousin of AddSORDetails.
+' Fills EVERY job with its best-guess SOR code (no blanks unless
+' the job text has no keyword hits at all), adds a "Decoded SOR"
+' column (COMPONENT / TYPE / SUB COMPONENT / ACTIVITY, like the
+' acronyms cheat sheet), and shows low-confidence matches in RED
+' so they stand out for a quick review. High-confidence rows are
+' black. Alternatives are stored as cell comments.
+'===============================================================
+
+Public Sub AggressiveSORSearch()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim area As String
+    area = InputBox("SOR catalogue contract area (3 / 8 / 9 / 10 / 11 / 12):", "Aggressive SOR search", "12")
+    If StrPtr(area) = 0 Then Exit Sub
+    area = Trim$(area)
+    If Len(area) = 0 Then area = "12"
+
+    AggressiveSORCore ws, area, False
+End Sub
+
+Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    TraceLog "AGGRO: entry area=" & area
+
+    Dim aOrd As Long, aJob As Long
+    aOrd = FindCol(ws, "Order Number")
+    aJob = FindCol(ws, "Task Title / Work Description")
+    If aOrd = 0 Or aJob = 0 Then
+        WarnOrRaise quiet, "This does not look like a route sheet (no 'Order Number' or" & vbCrLf & _
+                    "'Task Title / Work Description' column).", "Aggressive SOR search"
+        Exit Sub
+    End If
+
+    Dim aPath As String
+    aPath = FindSorCatalogue(ws.Parent.Path, area)
+    If Len(aPath) = 0 Then
+        WarnOrRaise quiet, "No SOR catalogue found for area " & area & " in the DOWNER_SOR_Codes folder.", _
+                    "Aggressive SOR search"
+        Exit Sub
+    End If
+    TraceLog "AGGRO: catalogue " & aPath
+
+    Application.ScreenUpdating = False
+    Application.Cursor = xlWait
+    Application.StatusBar = "Aggressive SOR search: loading catalogue..."
+
+    Dim aWb As Workbook
+    Set aWb = Application.Workbooks.Open(aPath, ReadOnly:=True)
+    Dim aWs As Worksheet
+    On Error Resume Next
+    Set aWs = aWb.Worksheets("SoR Register")
+    On Error GoTo fail
+    If aWs Is Nothing Then
+        aWb.Close False
+        WarnOrRaise quiet, "The catalogue has no 'SoR Register' sheet.", "Aggressive SOR search"
+        GoTo cleanup
+    End If
+    Dim aLast As Long
+    aLast = aWs.Cells(aWs.Rows.Count, 1).End(xlUp).Row
+    Dim aVals As Variant
+    aVals = aWs.Range(aWs.Cells(1, 1), aWs.Cells(aLast, 21)).Value2
+    aWb.Close False
+
+    Dim aCode() As String
+    Dim aComp() As String
+    Dim aType() As String
+    Dim aSub() As String
+    Dim aAct() As String
+    Dim aDesc() As String
+    Dim aTrade() As String
+    Dim aPrice() As String
+    Dim aAll() As String
+    Dim aDecoded() As String
+    ReDim aCode(2 To aLast)
+    ReDim aComp(2 To aLast)
+    ReDim aType(2 To aLast)
+    ReDim aSub(2 To aLast)
+    ReDim aAct(2 To aLast)
+    ReDim aDesc(2 To aLast)
+    ReDim aTrade(2 To aLast)
+    ReDim aPrice(2 To aLast)
+    ReDim aAll(2 To aLast)
+    ReDim aDecoded(2 To aLast)
+    Dim aI As Long
+    For aI = 2 To aLast
+        aCode(aI) = SafeStr(aVals(aI, 11))
+        aComp(aI) = " " & LCase$(SafeStr(aVals(aI, 3))) & " "
+        aType(aI) = " " & LCase$(SafeStr(aVals(aI, 5))) & " "
+        aSub(aI) = " " & LCase$(SafeStr(aVals(aI, 7))) & " "
+        aAct(aI) = " " & LCase$(SafeStr(aVals(aI, 9))) & " "
+        aDesc(aI) = " " & LCase$(SafeStr(aVals(aI, 13))) & " "
+        aTrade(aI) = SafeStr(aVals(aI, 15))
+        aPrice(aI) = SafeStr(aVals(aI, 18))
+        aAll(aI) = aComp(aI) & aType(aI) & aSub(aI) & aAct(aI) & aDesc(aI)
+        Dim aSubName As String
+        aSubName = SafeStr(aVals(aI, 7))
+        If StrComp(aSubName, "NO SUBCOMPONENT", vbTextCompare) = 0 Or Len(aSubName) = 0 Then
+            aDecoded(aI) = SafeStr(aVals(aI, 3)) & " / " & SafeStr(aVals(aI, 5)) & " / " & _
+                           SafeStr(aVals(aI, 9))
+        Else
+            aDecoded(aI) = SafeStr(aVals(aI, 3)) & " / " & SafeStr(aVals(aI, 5)) & " / " & _
+                           aSubName & " / " & SafeStr(aVals(aI, 9))
+        End If
+    Next aI
+
+    ' reuse existing SOR columns if present, otherwise append new ones
+    Dim aRow As Long
+    aRow = ws.Cells(ws.Rows.Count, aOrd).End(xlUp).Row
+    If aRow < 2 Then
+        WarnOrRaise quiet, "No data rows found.", "Aggressive SOR search"
+        GoTo cleanup
+    End If
+    Dim aOut As Long, aOut2 As Long, aOut3 As Long, aDec As Long
+    aOut = FindCol(ws, "SOR Code")
+    If aOut = 0 Then
+        Dim aCol As Long
+        aCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
+        aOut = aCol + 1
+        aOut2 = aCol + 2
+        aOut3 = aCol + 3
+        ws.Cells(1, aOut).Value = "SOR Code"
+        ws.Cells(1, aOut2).Value = "Trade"
+        ws.Cells(1, aOut3).Value = "Rate (ex GST)"
+    Else
+        aOut2 = aOut + 1
+        aOut3 = aOut + 2
+    End If
+    aDec = FindCol(ws, "Decoded SOR")
+    If aDec = 0 Then
+        aDec = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+        ws.Cells(1, aDec).Value = "Decoded SOR"
+    End If
+
+    ' match every row - aggressive: always take the best guess
+    Dim aI2 As Long
+    Dim aKw() As String
+    Dim aKCnt As Long
+    Dim aBest As Long
+    Dim aBestSc As Long
+    Dim aSecondSc As Long
+    Dim aSecondTxt As String
+    Dim aThirdTxt As String
+    Dim aJobS As String
+    Dim aLi As Long
+    Dim aSc As Long
+    Dim aFirstK As String
+    Dim aAlt As String
+    Dim aLow As Boolean
+    Dim aFilled As Long
+    Dim aRed As Long
+    Dim aDbg As String
+    aDbg = ""
+    For aI2 = 2 To aRow
+        aDbg = "row=" & aI2
+        aJobS = SafeStr(ws.Cells(aI2, aJob).Value2)
+        If Len(aJobS) > 0 Then
+            BuildKeywords aJobS, aKw, aKCnt
+            aBest = 0
+            aBestSc = 0
+            aSecondSc = 0
+            aSecondTxt = ""
+            aThirdTxt = ""
+            aFirstK = ""
+            If aKCnt > 0 Then aFirstK = " " & aKw(0) & " "
+            ' two passes: fast pass with the first-keyword prefilter;
+            ' if nothing scores at all, a full scan (aggressive)
+            Dim aPass As Long
+            For aPass = 1 To 2
+                For aLi = 2 To aLast
+                    If Len(aCode(aLi)) > 0 Then
+                        If aPass = 2 Or Len(aFirstK) = 0 Or InStr(1, aAll(aLi), aFirstK, vbTextCompare) > 0 Then
+                            aSc = SorScore(aKw, aKCnt, aComp(aLi), aType(aLi), aSub(aLi), aAct(aLi), aDesc(aLi))
+                            If aSc > aBestSc Then
+                                aThirdTxt = aSecondTxt
+                                aSecondSc = aBestSc
+                                If aBest > 0 Then aSecondTxt = aCode(aBest) & " (" & aTrade(aBest) & ")"
+                                aBestSc = aSc
+                                aBest = aLi
+                            ElseIf aSc > 0 And aSc > aSecondSc Then
+                                aSecondSc = aSc
+                                aSecondTxt = aCode(aLi) & " (" & aTrade(aLi) & ")"
+                            End If
+                        End If
+                    End If
+                Next aLi
+                If aBestSc > 0 Then Exit For
+            Next aPass
+            ' aggressive: write the best guess whenever there is ANY keyword hit
+            If aBest > 0 And aBestSc > 0 Then
+                ws.Cells(aI2, aOut).Value = "'" & aCode(aBest)
+                ws.Cells(aI2, aOut2).Value = aTrade(aBest)
+                If Len(aPrice(aBest)) > 0 And IsNumeric(aPrice(aBest)) Then
+                    ws.Cells(aI2, aOut3).Value = CDbl(aPrice(aBest))
+                    ws.Cells(aI2, aOut3).NumberFormat = "$#,##0.00"
+                End If
+                ws.Cells(aI2, aDec).Value = aDecoded(aBest)
+                aLow = (aBestSc < 6) Or (aSecondSc > 0 And aSecondSc >= aBestSc - 2)
+                If aLow Then
+                    ' low confidence -> RED so it stands out for review
+                    ws.Cells(aI2, aOut).Font.Color = RGB(192, 0, 0)
+                    ws.Cells(aI2, aOut).Interior.Color = RGB(255, 199, 206)
+                    ws.Cells(aI2, aDec).Font.Color = RGB(192, 0, 0)
+                    ws.Cells(aI2, aDec).Interior.Color = RGB(255, 199, 206)
+                    aRed = aRed + 1
+                Else
+                    ws.Cells(aI2, aOut).Font.Color = RGB(0, 0, 0)
+                    ws.Cells(aI2, aOut).Interior.ColorIndex = 0
+                    ws.Cells(aI2, aDec).Font.Color = RGB(0, 0, 0)
+                    ws.Cells(aI2, aDec).Interior.ColorIndex = 0
+                End If
+                aAlt = ""
+                If Len(aSecondTxt) > 0 Then aAlt = aAlt & "2nd: " & aSecondTxt & " | "
+                If Len(aThirdTxt) > 0 Then aAlt = aAlt & "3rd: " & aThirdTxt
+                If Len(aAlt) > 0 Then
+                    On Error Resume Next
+                    ws.Cells(aI2, aOut).ClearComments
+                    ws.Cells(aI2, aOut).AddComment aAlt
+                    On Error GoTo fail
+                End If
+                aFilled = aFilled + 1
+            End If
+        End If
+        If aI2 Mod 20 = 0 Then
+            Application.StatusBar = "Aggressive SOR search: matching " & aI2 & " of " & aRow
+        End If
+        DoEvents
+    Next aI2
+    TraceLog "AGGRO: filled=" & aFilled & " red=" & aRed
+
+    With ws.Range(ws.Cells(1, aOut), ws.Cells(1, aDec))
+        .Font.Bold = True
+        .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(192, 0, 0)
+        .HorizontalAlignment = xlCenter
+    End With
+    ws.Columns(aOut).ColumnWidth = 15
+    ws.Columns(aOut2).ColumnWidth = 12
+    ws.Columns(aOut3).ColumnWidth = 13
+    ws.Columns(aDec).ColumnWidth = 46
+    With ws.Range(ws.Cells(2, aOut), ws.Cells(aRow, aDec))
+        .Borders.LineStyle = xlContinuous
+        .Borders.Weight = xlThin
+    End With
+
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    If Not quiet Then
+        MsgBox "Aggressive SOR search done: " & aFilled & " of " & aRow - 1 & " jobs filled." & vbCrLf & _
+               aRed & " low-confidence matches are shown in RED - please review those." & vbCrLf & _
+               "Hover any SOR Code for the alternatives.", _
+               vbInformation, "Aggressive SOR search"
+    End If
+
+cleanup:
+    Application.ScreenUpdating = True
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    Exit Sub
+fail:
+    Application.ScreenUpdating = True
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    TraceLog "AGGRO FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ") at " & aDbg
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Aggressive SOR search"
+    End If
+End Sub
+
+'===============================================================
+' BuildSMS - writes a ready-to-send SMS text for every job, for
+' when the tenant does not pick up the phone. Uses the extracted
+' Name (first name only) and the issue from the job description.
+' Copy the SMS Message cell into your phone / SMS app.
+'===============================================================
+
+Public Sub BuildSMS()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+    BuildSMSCore ws, False
+End Sub
+
+Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    Dim cName As Long, cJob As Long
+    cName = FindCol(ws, "Name")
+    cJob = FindCol(ws, "Task Title / Work Description")
+    If cJob = 0 Then
+        WarnOrRaise quiet, "This does not look like a route sheet (no" & vbCrLf & _
+                    "'Task Title / Work Description' column).", "SMS messages"
+        Exit Sub
+    End If
+    Dim lastRow As Long
+    lastRow = ws.Cells(ws.Rows.Count, cJob).End(xlUp).Row
+    If lastRow < 2 Then Exit Sub
+
+    Dim cSms As Long
+    cSms = FindCol(ws, "SMS Message")
+    If cSms = 0 Then
+        cSms = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+        ws.Cells(1, cSms).Value = "SMS Message"
+        With ws.Cells(1, cSms)
+            .Font.Bold = True
+            .Font.Color = RGB(255, 255, 255)
+            .Interior.Color = RGB(31, 78, 121)
+            .HorizontalAlignment = xlCenter
+        End With
+        ws.Columns(cSms).ColumnWidth = 60
+    End If
+
+    Dim i As Long
+    Dim nm As String
+    Dim firstN As String
+    Dim issue As String
+    Dim msg As String
+    For i = 2 To lastRow
+        If cName > 0 Then
+            nm = Trim$(SafeStr(ws.Cells(i, cName).Value))
+        Else
+            nm = ""
+        End If
+        If Len(nm) > 0 Then
+            Dim parts As Variant
+            parts = Split(nm, " ")
+            firstN = StrConv(parts(0), vbProperCase)
+        Else
+            firstN = ""
+        End If
+        issue = ShortIssue(SafeStr(ws.Cells(i, cJob).Value))
+        If Len(firstN) > 0 Then
+            msg = "Hi " & firstN & ", I am Contractor from Housing. Just want to check if your " & _
+                  issue & " is fixed. Please feel free to call me or I can call you again. " & _
+                  "Thanks and regards, Ashok"
+        Else
+            msg = "Hi, I am Contractor from Housing. Just want to check if your " & _
+                  issue & " is fixed. Please feel free to call me or I can call you again. " & _
+                  "Thanks and regards, Ashok"
+        End If
+        ws.Cells(i, cSms).Value = msg
+        ws.Cells(i, cSms).WrapText = True
+    Next i
+
+    If Not quiet Then
+        MsgBox "SMS messages are ready in the SMS Message column." & vbCrLf & vbCrLf & _
+               "Copy a message into your phone and send it to the tenant.", _
+               vbInformation, "SMS messages"
+    End If
+    Exit Sub
+
+fail:
+    TraceLog "SMS FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "SMS messages"
+    End If
+End Sub
+
+' Short readable issue from the job description: phones and common
+' lead-in noise stripped, first ~100 characters at a word boundary,
+' lowercased for the middle of the sentence.
+Private Function ShortIssue(ByVal t As String) As String
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = False
+    re.Global = True
+    ' drop phone numbers
+    re.Pattern = "0[24][\d\s\-]{7,11}"
+    t = re.Replace(t, "")
+    ' drop common lead-in noise
+    re.Pattern = "^\s*([Mm]y[Hh]ousing\s+[Rr]epairs?\s+[Rr]equest[\.\:\- ]*|[Rr][Ee][Cc][Aa][Ll][Ll]\s+[Ww][Oo]-?\S+[:\- ]*|[Tt]enant\s*'?s?\s+(?:[Cc]alled|[Rr]eports?|[Rr]eported|[Aa]dvis(?:es|ed)|[Hh]as\s+[Rr]eported)\s+(?:to\s+)?(?:advise|report|advised|reported)?\s*(?:that\s+)?|[Tt][Nn][Tt]\s*-?\s*(?:[Cc]alled|[Rr]eport(?:s|ed)|[Aa]dvis(?:es|ed))?\s*)"
+    t = re.Replace(t, "")
+    Dim s As String
+    s = Trim$(t)
+    If Len(s) > 100 Then
+        s = Left$(s, 100)
+        Dim p As Long, q As Long
+        p = 0
+        For q = Len(s) To 1 Step -1
+            If Mid$(s, q, 1) = " " Then
+                p = q
+                Exit For
+            End If
+        Next q
+        If p > 30 Then s = Left$(s, p - 1)
+    End If
+    If Len(s) > 0 Then s = LCase$(Left$(s, 1)) & Mid$(s, 2)
+    s = Trim$(s)
+    If Len(s) > 0 Then
+        If Right$(s, 1) = "." Or Right$(s, 1) = "," Then s = Left$(s, Len(s) - 1)
+    End If
+    ShortIssue = Trim$(s)
+End Function
+
 ' Diagnostic wrapper: runs AddSORCore and traps ANY error inside VBA
 ' so no dialog can appear when driven from automation/tests.
 Public Sub TestWrapSOR(ByVal ws As Worksheet, ByVal area As String)
