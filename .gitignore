@@ -41,4 +41,17 @@
 # Route extractor project: keep daily data files and old macros out of the repo
 *.xlsx
 *.xlsb
+*.xlsm
+*.heic
 Exsiting_Macro_from_Miguel_Dec_26/
+RouteExtractor.bas.bak
+DOWNER_SOR_Codes/
+Steps_IT_Downer_Contact/
+Steps_WMS_Email/
+Rev1_*.xlsx
+Rev3_*.xlsx
+Gemini_*.xlsx
+2_Gemini_*.xlsx
+Test_*.xlsx
+Inspections Data*.xlsx
+251202-DEC 2026.xlsx

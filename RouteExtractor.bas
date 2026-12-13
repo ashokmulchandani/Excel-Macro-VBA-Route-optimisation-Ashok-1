@@ -2,17 +2,31 @@ Attribute VB_Name = "RouteExtractor"
 Option Explicit
 
 '===============================================================
-' RouteExtractor - DOWNER inspections daily route extractor
+' RouteExtractor v4 - DOWNER inspections daily route extractor
 '
 ' ExtractRouteSheet  -> interactive entry point (prompts)
-' ExtractRouteCore      -> core routine, callable with parameters
+' ExtractRouteCore   -> core routine, callable with parameters
+' AddSORDetails      -> SOR code/trade/price lookup on the route sheet
+' LogGeminiSummary   -> appends the Gemini Suburb_Summary into the
+'                       cumulative SUBURB SUMMARY LOG sheet
 ' PrepAuditSheet     -> interactive audit-list prep
 ' PrepSheet          -> core for PrepAuditSheet (no dialogs)
 '
-' Source: sheet "DATA - don't touch" in the Inspections Data
-'         workbook (formulas auto-update from the M DATA paste).
-' Output: new sheet named e.g. "101226ROUTE" with the same 7
-'         columns as the 261208ROUTE template.
+' v4 output columns (match the Rev3 Gemini export 1:1, so the
+' sorted Gemini list can be pasted straight over columns A-L):
+'   Rank | Order Number | Response Type | Address | Building Suburb |
+'   Region / Corridor | Est. Driving Distance (km) |
+'   Approx. Distance from Previous Stop | Est. Drive Time |
+'   Straight-Line Distance (km) | Status | Task Title / Work Description
+' then the computed extras:
+'   Unit | Name | Phone | Address (Maps) | Inspect & Report | APPOINTMENT
+' (Address (Maps) is a second copy of the address with its own Google
+'  Maps link - the Gemini paste overwrites column D, this one survives)
+'
+' Distances G/H/I/J are left blank - paste the Gemini export
+' (Paste > Values) over A1:L<last> after running Gemini.
+' Address links to Google Maps, Phone is click-to-call,
+' duplicate addresses are highlighted red.
 '===============================================================
 
 Public Sub ExtractRouteSheet()
@@ -20,24 +34,8 @@ Public Sub ExtractRouteSheet()
     Set wb = GetDataWorkbook()
     If wb Is Nothing Then Exit Sub
 
-    Dim startAddr As String
-    startAddr = InputBox("START address or suburb for auto-routing (e.g. Waitara NSW):" & vbCrLf & _
-                         "Leave BLANK to skip auto-routing - distances stay blank for manual fill.", _
-                         "Route extractor", "Waitara NSW")
-    If StrPtr(startAddr) = 0 Then Exit Sub          ' Cancel pressed
-    startAddr = Trim$(startAddr)
-
-    Dim groupSuburbs As Boolean
-    groupSuburbs = True
-    If Len(startAddr) > 0 Then
-        groupSuburbs = (MsgBox("Keep suburbs together when routing?" & vbCrLf & _
-                               "Yes = suburb by suburb, like your current routes" & vbCrLf & _
-                               "No  = one continuous chain over all jobs", _
-                               vbYesNo + vbQuestion, "Route extractor") = vbYes)
-    End If
-
     Dim sheetName As String
-    sheetName = InputBox("Output sheet name (e.g. 261208ROUTE):", _
+    sheetName = InputBox("Output sheet name (e.g. 131226ROUTE):", _
                          "Route extractor", Format(Date, "ddmmyy") & "ROUTE")
     If StrPtr(sheetName) = 0 Then Exit Sub          ' Cancel pressed
     sheetName = MakeValidSheetName(Trim$(sheetName))
@@ -56,8 +54,12 @@ Public Sub ExtractRouteSheet()
                             "No  = all statuses", _
                             vbYesNo + vbQuestion, "Route extractor") = vbYes)
 
-    If ExtractRouteCore(wb, sheetName, region, completedOnly, False, startAddr, groupSuburbs) Then
-        If MsgBox("Save the workbook now?", vbYesNo + vbQuestion, "Route extractor") = vbYes Then
+    If ExtractRouteCore(wb, sheetName, region, completedOnly) Then
+        If MsgBox("Sheet """ & sheetName & """ is ready." & vbCrLf & vbCrLf & _
+                  "Next: run the jobs through Gemini, then paste the sorted" & vbCrLf & _
+                  "list back over A1:L on this sheet (Paste > Values)." & vbCrLf & vbCrLf & _
+                  "Save the workbook now?", _
+                  vbYesNo + vbQuestion, "Route extractor") = vbYes Then
             wb.Save
         End If
     End If
@@ -67,27 +69,27 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
                               ByVal region As String, ByVal completedOnly As Boolean, _
                               Optional ByVal quiet As Boolean = False, _
                               Optional ByVal startAddr As String = "", _
-                              Optional ByVal groupSuburbs As Boolean = True) As Boolean
+                              Optional ByVal chainMode As Boolean = False) As Boolean
     On Error GoTo fail
-    TraceLog "ExtractRouteCore start: sheet=" & sheetName & " region=" & region & " completedOnly=" & completedOnly
+    TraceLog "ExtractRouteCore start: sheet=" & sheetName & " region=" & region & " completedOnly=" & completedOnly & " start=" & startAddr
     Application.ScreenUpdating = False
     ExtractRouteCore = False
 
     Dim wsSrc As Worksheet
     Set wsSrc = FindSourceSheet(wb)
-    TraceLog "source sheet: " & IIf(wsSrc Is Nothing, "NOT FOUND", wsSrc.Name)
     If wsSrc Is Nothing Then
         WarnOrRaise quiet, "Sheet ""DATA - don't touch"" not found in workbook """ & wb.Name & """.", "Route extractor"
         GoTo cleanup
     End If
 
-    Dim cOrder As Long, cStatus As Long, cAddr As Long, cSuburb As Long, cTitle As Long, cRegion As Long
+    Dim cOrder As Long, cStatus As Long, cAddr As Long, cSuburb As Long, cTitle As Long, cRegion As Long, cResp As Long
     cOrder = FindCol(wsSrc, "Order_Number")
     cStatus = FindCol(wsSrc, "Status")
     cAddr = FindCol(wsSrc, "Address")
     cSuburb = FindCol(wsSrc, "Building Suburb")
     cTitle = FindCol(wsSrc, "Task Title")
     cRegion = FindCol(wsSrc, "Region")
+    cResp = FindCol(wsSrc, "Response Type")
     If cOrder = 0 Or cAddr = 0 Or cSuburb = 0 Or cTitle = 0 Then
         WarnOrRaise quiet, "Required columns not found in row 1 of """ & wsSrc.Name & """:" & vbCrLf & _
                    "Order_Number / Address / Building Suburb / Task Title", "Route extractor"
@@ -105,7 +107,6 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
         GoTo cleanup
     End If
     lastCol = wsSrc.Cells(1, wsSrc.Columns.Count).End(xlToLeft).Column
-    TraceLog "cols found: order=" & cOrder & " status=" & cStatus & " addr=" & cAddr & " suburb=" & cSuburb & " title=" & cTitle & " region=" & cRegion & " lastRow=" & lastRow & " lastCol=" & lastCol
 
     ' --- read everything into memory in one call (fast) ---
     Dim data As Variant
@@ -135,11 +136,12 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
     TraceLog "pass1 done, matched=" & n
 
     ' --- second pass: build output array ----------------------------
-    ' cols 1-7 = final output, 8-11 = sort keys (suburb, street, num, unit)
+    ' cols 1-18 = final output, 19-22 = sort keys (suburb, street, num, unit)
     Dim out() As Variant
-    ReDim out(1 To n, 1 To 11)
+    ReDim out(1 To n, 1 To 22)
     Dim r As Long
     Dim streetName As String, streetNum As Double, unitKey As String
+    Dim addrS As String, titleS As String, phoneS As String
     r = 0
     For i = 2 To lastRow
         ordNo = SafeStr(data(i, cOrder))
@@ -149,18 +151,36 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
             If (StrComp(region, "ALL", vbTextCompare) = 0 Or InStr(1, reg, region, vbTextCompare) > 0) And _
                (Not completedOnly Or StrComp(st, "Completed", vbTextCompare) = 0) Then
                 r = r + 1
-                ParseAddress SafeStr(data(i, cAddr)), streetName, streetNum, unitKey
-                out(r, 1) = r                                  ' sequence (refilled after sort)
+                addrS = SafeStr(data(i, cAddr))
+                titleS = SafeStr(data(i, cTitle))
+                phoneS = ExtractPhone(titleS)
+                ParseAddress addrS, streetName, streetNum, unitKey
+                out(r, 1) = r                                  ' rank (Gemini paste overwrites with its rank)
                 out(r, 2) = ordNo                              ' order number (text)
-                out(r, 3) = SafeStr(data(i, cAddr))
-                out(r, 4) = SafeStr(data(i, cSuburb))
-                out(r, 5) = vbNullString                       ' distance - filled manually
-                out(r, 6) = SafeStr(data(i, cTitle))
-                out(r, 7) = vbNullString                       ' appointment - filled manually
-                out(r, 8) = SafeStr(data(i, cSuburb))
-                out(r, 9) = streetName
-                out(r, 10) = streetNum
-                out(r, 11) = unitKey
+                If cResp > 0 Then
+                    out(r, 3) = SafeStr(data(i, cResp))        ' response type (10D / 5D / 18D-A ...)
+                Else
+                    out(r, 3) = vbNullString
+                End If
+                out(r, 4) = addrS                              ' address (hyperlink added later)
+                out(r, 5) = SafeStr(data(i, cSuburb))
+                out(r, 6) = SafeStr(data(i, cRegion))          ' region / corridor
+                out(r, 7) = vbNullString                       ' est. driving distance (km) - Gemini paste
+                out(r, 8) = vbNullString                       ' approx. distance from previous stop - Gemini paste
+                out(r, 9) = vbNullString                       ' est. drive time - Gemini paste
+                out(r, 10) = vbNullString                      ' straight-line distance (km) - Gemini paste
+                out(r, 11) = st                                ' status
+                out(r, 12) = titleS                            ' task title / work description
+                out(r, 13) = ExtractUnit(addrS)                ' unit
+                out(r, 14) = ExtractName(titleS, phoneS)       ' name (best effort)
+                out(r, 15) = phoneS                            ' phone (hyperlink added later)
+                out(r, 16) = addrS                             ' address copy - own Maps link, survives the Gemini paste
+                out(r, 17) = HasIR(titleS)                     ' Inspect & Report flag
+                out(r, 18) = vbNullString                      ' appointment - manual
+                out(r, 19) = SafeStr(data(i, cSuburb))
+                out(r, 20) = streetName
+                out(r, 21) = streetNum
+                out(r, 22) = unitKey
             End If
         End If
     Next i
@@ -175,31 +195,35 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
     On Error GoTo fail
     Set wsOut = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
     wsOut.Name = sheetName
-    TraceLog "output sheet created: " & sheetName
 
-    wsOut.Range("A1:G1").Value = Array("Sequence", "Order Number", "Address", "Building Suburb", _
-                                       "Approx. Distance from Previous Stop", "JOB DESCRIPTION", "APPOINTMENT")
-    wsOut.Range("A2").Resize(n, 11).Value = out
+    wsOut.Range("A1:R1").Value = Array("Rank", "Order Number", "Response Type", "Address", "Building Suburb", _
+                                       "Region / Corridor", "Est. Driving Distance (km)", _
+                                       "Approx. Distance from Previous Stop", "Est. Drive Time", _
+                                       "Straight-Line Distance (km)", "Status", "Task Title / Work Description", _
+                                       "Unit", "Name", "Phone", "Address (Maps)", "Inspect & Report", "APPOINTMENT")
+    wsOut.Range("A2").Resize(n, 22).Value = out
+    TraceLog "array written"
 
-    ' Force order numbers and unit sort keys to TEXT: Excel turns
-    ' numeric-looking strings into numbers on array writes, which
-    ' would drop the leading zero of order numbers like 05142388.
+    ' Force order numbers, response types, units and phones to TEXT
+    ' (array writes coerce numeric-looking strings, which would drop
+    ' leading zeros).
     Dim k As Long
     For k = 1 To n
         wsOut.Cells(k + 1, 2).Value = "'" & out(k, 2)
-        wsOut.Cells(k + 1, 11).Value = "'" & out(k, 11)
+        wsOut.Cells(k + 1, 3).Value = "'" & out(k, 3)
+        wsOut.Cells(k + 1, 13).Value = "'" & out(k, 13)
+        wsOut.Cells(k + 1, 15).Value = "'" & out(k, 15)
     Next k
-    TraceLog "array written, starting sort"
 
     ' --- sort: suburb, street, street number, unit, order number ---
     With wsOut.Sort
         .SortFields.Clear
-        .SortFields.Add2 Key:=wsOut.Range("H2:H" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SortFields.Add2 Key:=wsOut.Range("I2:I" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SortFields.Add2 Key:=wsOut.Range("J2:J" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SortFields.Add2 Key:=wsOut.Range("K2:K" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=wsOut.Range("S2:S" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=wsOut.Range("T2:T" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=wsOut.Range("U2:U" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=wsOut.Range("V2:V" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("B2:B" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SetRange wsOut.Range("A1:K" & n + 1)
+        .SetRange wsOut.Range("A1:V" & n + 1)
         .Header = xlYes
         .MatchCase = False
         .Orientation = xlTopToBottom
@@ -207,39 +231,79 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
     End With
     TraceLog "sort done"
 
-    ' --- v2: auto-route (order jobs by nearest-neighbour from the start
-    ' point and fill the Distance column with driving km) ---
-    If Len(startAddr) > 0 Then
-        AutoRoute wb, wsOut, n, startAddr, groupSuburbs, quiet
-    End If
+    ' --- hyperlinks: address (D), address copy (P), phone (O) ---
+    Dim iu As Long, uLink As String, pLink As String, phoneClean As String
+    For iu = 1 To n
+        uLink = "https://www.google.com/maps/search/?api=1&query=" & _
+                Application.WorksheetFunction.EncodeURL( _
+                    SafeStr(wsOut.Cells(iu + 1, 4).Value2) & ", " & _
+                    SafeStr(wsOut.Cells(iu + 1, 5).Value2) & " NSW Australia")
+        wsOut.Cells(iu + 1, 4).Formula = "=HYPERLINK(""" & uLink & """,""" & _
+                    Replace(SafeStr(wsOut.Cells(iu + 1, 4).Value2), """", "") & """)"
+        ' the copy keeps its link even after the Gemini paste overwrites column D
+        wsOut.Cells(iu + 1, 16).Formula = "=HYPERLINK(""" & uLink & """,""" & _
+                    Replace(SafeStr(wsOut.Cells(iu + 1, 16).Value2), """", "") & """)"
+        phoneClean = Replace(SafeStr(wsOut.Cells(iu + 1, 15).Value2), " ", "")
+        If Len(phoneClean) > 0 Then
+            pLink = "tel:" & phoneClean
+            wsOut.Cells(iu + 1, 15).Formula = "=HYPERLINK(""" & pLink & """,""" & _
+                        SafeStr(wsOut.Cells(iu + 1, 15).Value2) & """)"
+        End If
+    Next iu
+    TraceLog "hyperlinks done"
 
-    ' --- sequence numbers, then drop helper columns ---
+    ' --- rank numbers, then drop helper columns ---
     For i = 2 To n + 1
         wsOut.Cells(i, 1).Value = i - 1
     Next i
-    wsOut.Range("H:K").EntireColumn.Delete
+    wsOut.Range("S:V").EntireColumn.Delete
 
     ' --- formatting ---
-    With wsOut.Range("A1:G1")
+    With wsOut.Range("A1:R1")
         .Font.Bold = True
         .Font.Color = RGB(255, 255, 255)
         .Interior.Color = RGB(31, 78, 121)
         .HorizontalAlignment = xlCenter
     End With
-    With wsOut.Range("A1:G" & n + 1)
+    With wsOut.Range("A1:R" & n + 1)
         .Borders.LineStyle = xlContinuous
         .Borders.Weight = xlThin
     End With
-    wsOut.Columns("A").ColumnWidth = 8.5
+    wsOut.Columns("A").ColumnWidth = 6.5
     wsOut.Columns("B").ColumnWidth = 13
-    wsOut.Columns("C").ColumnWidth = 30
-    wsOut.Columns("D").ColumnWidth = 18
+    wsOut.Columns("C").ColumnWidth = 13
+    wsOut.Columns("D").ColumnWidth = 30
     wsOut.Columns("E").ColumnWidth = 18
-    wsOut.Columns("F").ColumnWidth = 70
-    wsOut.Columns("G").ColumnWidth = 13
-    wsOut.Range("A2:G" & n + 1).VerticalAlignment = xlTop
-    wsOut.Range("F2:F" & n + 1).WrapText = True
-    wsOut.Range("A1:G1").AutoFilter
+    wsOut.Columns("F").ColumnWidth = 18
+    wsOut.Columns("G").ColumnWidth = 12
+    wsOut.Columns("H").ColumnWidth = 14
+    wsOut.Columns("I").ColumnWidth = 11
+    wsOut.Columns("J").ColumnWidth = 12
+    wsOut.Columns("K").ColumnWidth = 11
+    wsOut.Columns("L").ColumnWidth = 60
+    wsOut.Columns("M").ColumnWidth = 9
+    wsOut.Columns("N").ColumnWidth = 18
+    wsOut.Columns("O").ColumnWidth = 14
+    wsOut.Columns("P").ColumnWidth = 30
+    wsOut.Columns("Q").ColumnWidth = 12
+    wsOut.Columns("R").ColumnWidth = 13
+    wsOut.Range("A2:R" & n + 1).VerticalAlignment = xlTop
+    wsOut.Range("L2:L" & n + 1).WrapText = True
+    wsOut.Range("D2:D" & n + 1).WrapText = True
+    wsOut.Range("P2:P" & n + 1).WrapText = True
+
+    ' duplicate addresses highlighted red - applied to the Address (Maps)
+    ' column (P) so the Gemini paste over A:L can never wipe it out
+    Dim dupRng As Range
+    Set dupRng = wsOut.Range("P2:P" & n + 1)
+    dupRng.FormatConditions.AddUniqueValues
+    dupRng.FormatConditions(1).SetFirstPriority
+    dupRng.FormatConditions(1).DupeUnique = xlDuplicate
+    dupRng.FormatConditions(1).Font.Color = RGB(192, 0, 0)
+    dupRng.FormatConditions(1).Interior.Color = RGB(255, 199, 206)
+    dupRng.FormatConditions(1).StopIfTrue = False
+
+    wsOut.Range("A1:R1").AutoFilter
     On Error Resume Next
     wsOut.Activate
     wsOut.Range("A2").Select
@@ -250,7 +314,10 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
 
     If Not quiet Then
         MsgBox "Done! Created sheet """ & sheetName & """ with " & n & " rows." & vbCrLf & _
-               "Fill the Distance and APPOINTMENT columns while planning the route.", _
+               "Run the jobs through Gemini, then paste the sorted list back" & vbCrLf & _
+               "over A1:L on this sheet (Paste > Values). Distances and times" & vbCrLf & _
+               "come from the Gemini paste." & vbCrLf & vbCrLf & _
+               "Then run AddSORDetails for the SOR codes, and fill APPOINTMENT.", _
                vbInformation, "Route extractor"
     End If
     ExtractRouteCore = True
@@ -267,6 +334,1206 @@ fail:
         MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Route extractor"
     End If
     ExtractRouteCore = False
+End Function
+
+'===============================================================
+' AutoRoute - distance ordering and distance columns.
+' chainMode = True  -> driving chain suburb by suburb (v2 style)
+' chainMode = False -> closest-to-farthest list (Gemini style)
+' If a Gemini_Export_*.xlsx exists next to the workbook, its
+' Google-quality distances/drive times are imported and used.
+'===============================================================
+
+Private Sub AutoRoute(ByVal wb As Workbook, ByVal ws As Worksheet, ByVal n As Long, _
+                      ByVal startAddr As String, ByVal chainMode As Boolean, _
+                      ByVal quiet As Boolean)
+    On Error GoTo fail
+    Application.StatusBar = "Auto-route: reading rows..."
+    Application.Cursor = xlWait
+
+    Dim arr As Variant
+    arr = ws.Range("A2").Resize(n, 17).Value2
+
+    ' --- load the Gemini export (best effort) ---
+    Dim gem As Object
+    Set gem = LoadGemini(wb.Path)
+    Dim hasGem As Boolean
+    hasGem = Not gem Is Nothing
+    If hasGem Then
+        TraceLog "gemini export loaded: " & gem.Count & " orders"
+    End If
+
+    ' FAST PATH: with a Gemini export and closest-to-farthest sorting,
+    ' distances come straight from the file - no geocoding, no routing.
+    Dim fastPath As Boolean
+    fastPath = hasGem And Not chainMode
+    TraceLog "autoroute fastPath=" & fastPath
+
+    Dim sLat As Double, sLon As Double
+    If Not fastPath Then
+        ' --- geocode the start point ---
+        If Not GeoCodeCached(wb, startAddr & ", Australia", sLat, sLon) Then
+            WarnOrRaise quiet, "Could not find the start point """ & startAddr & """. " & _
+                        "Check the spelling (e.g. Waitara NSW 2077), or leave the start blank for manual mode.", _
+                        "Route extractor"
+            Application.StatusBar = False
+            Application.Cursor = xlDefault
+            Exit Sub
+        End If
+    End If
+
+    ' --- geocode every stop (skipped on the fast path) ---
+    Dim lat() As Double, lon() As Double, ok() As Boolean
+    ReDim lat(1 To n), lon(1 To n), ok(1 To n)
+    Dim i As Long, j As Long, q As String
+    Dim okCnt As Long
+    okCnt = 0
+    If Not fastPath Then
+    For i = 1 To n
+        q = Trim$(CStr(arr(i, 4))) & ", " & Trim$(CStr(arr(i, 5))) & ", NSW, Australia"
+        ok(i) = GeoCodeCached(wb, q, lat(i), lon(i))
+        If Not ok(i) Then
+            ' fallback: suburb-level lookup so the stop still gets routed
+            ok(i) = GeoCodeCached(wb, Trim$(CStr(arr(i, 5))) & ", NSW, Australia", lat(i), lon(i))
+        End If
+        If ok(i) Then okCnt = okCnt + 1
+        If i Mod 5 = 0 Then
+            Application.StatusBar = "Auto-route: geocoding " & i & " of " & n
+        End If
+        DoEvents
+    Next i
+    End If
+    TraceLog "autoroute: geocoded " & okCnt & " of " & n
+
+    ' --- distances from the start point for every stop (skipped on the fast path) ---
+    Dim fromStart() As Double, fsOsm() As Boolean, fsDur() As Double
+    ReDim fromStart(1 To n), fsOsm(1 To n), fsDur(1 To n)
+    Dim km As Double, isOsm As Boolean, dur As Double
+    If Not fastPath Then
+    For i = 1 To n
+        If ok(i) Then
+            fromStart(i) = DriveKm(sLat, sLon, lat(i), lon(i), isOsm, dur)
+            fsOsm(i) = isOsm
+            fsDur(i) = dur
+        Else
+            fromStart(i) = -1
+        End If
+        If i Mod 10 = 0 Then
+            Application.StatusBar = "Auto-route: distances from start " & i & " of " & n
+        End If
+        DoEvents
+    Next i
+    Else
+    For i = 1 To n
+        fromStart(i) = -1
+    Next i
+    End If
+
+    ' --- build the visit order ---
+    Dim order() As Long
+    ReDim order(1 To n)
+    Dim used() As Boolean
+    ReDim used(1 To n)
+    Dim cnt As Long
+    cnt = 0
+
+    If Not chainMode Then
+        ' closest-to-farthest: Gemini ranks first, then computed distances
+        Dim rk() As Double
+        ReDim rk(1 To n)
+        For i = 1 To n
+            Dim gRank As Variant
+            gRank = ""
+            If Not gem Is Nothing Then
+                If gem.Exists(CStr(arr(i, 2))) Then
+                    gRank = gem.Item(CStr(arr(i, 2)))(0)
+                End If
+            End If
+            If IsNumeric(gRank) Then
+                rk(i) = CDbl(gRank)
+            ElseIf fromStart(i) >= 0 Then
+                rk(i) = 1000000 + fromStart(i)
+            Else
+                rk(i) = 2000000
+            End If
+        Next i
+        Dim oi As Long, pick As Long
+        For oi = 1 To n
+            pick = 0
+            For i = 1 To n
+                If Not used(i) Then
+                    If pick = 0 Then
+                        pick = i
+                    ElseIf rk(i) < rk(pick) Then
+                        pick = i
+                    ElseIf rk(i) = rk(pick) And i < pick Then
+                        pick = i
+                    End If
+                End If
+            Next i
+            used(pick) = True
+            cnt = cnt + 1
+            order(cnt) = pick
+        Next oi
+    Else
+        ' driving chain, suburb by suburb (nearest neighbour)
+        Dim curLat As Double, curLon As Double
+        curLat = sLat
+        curLon = sLon
+        Dim suburbs As Collection
+        Set suburbs = New Collection
+        Dim key As String, sb As Long
+        For i = 1 To n
+            key = CStr(arr(i, 14))
+            On Error Resume Next
+            suburbs.Add key, key
+            On Error GoTo fail
+        Next i
+        Dim bestS As Long, bestStart As Long, bestD As Double, d As Double
+        Dim nearIdx As Long, nearD As Double, idx As Long
+        Do While suburbs.Count > 0
+            bestD = -1
+            bestS = 0
+            For sb = 1 To suburbs.Count
+                key = suburbs.Item(sb)
+                nearD = -1
+                nearIdx = 0
+                For i = 1 To n
+                    If Not used(i) And ok(i) And StrComp(CStr(arr(i, 14)), key, vbTextCompare) = 0 Then
+                        d = HavKm(curLat, curLon, lat(i), lon(i))
+                        If nearD < 0 Or d < nearD Then
+                            nearD = d
+                            nearIdx = i
+                        End If
+                    End If
+                Next i
+                If nearD >= 0 Then
+                    If bestD < 0 Or nearD < bestD Then
+                        bestD = nearD
+                        bestS = sb
+                        bestStart = nearIdx
+                    End If
+                End If
+            Next sb
+            If bestS = 0 Then Exit Do
+            key = suburbs.Item(bestS)
+            suburbs.Remove bestS
+            idx = bestStart
+            Do While idx > 0
+                used(idx) = True
+                cnt = cnt + 1
+                order(cnt) = idx
+                curLat = lat(idx)
+                curLon = lon(idx)
+                idx = 0
+                nearD = -1
+                For i = 1 To n
+                    If Not used(i) And ok(i) And StrComp(CStr(arr(i, 14)), key, vbTextCompare) = 0 Then
+                        d = HavKm(curLat, curLon, lat(i), lon(i))
+                        If nearD < 0 Or d < nearD Then
+                            nearD = d
+                            idx = i
+                        End If
+                    End If
+                Next i
+            Loop
+        Loop
+    End If
+
+    ' stops not yet ordered: insert each one after the last ordered stop
+    ' of its own suburb (keeps suburb blocks intact)
+    Dim fin As Collection
+    Set fin = New Collection
+    Dim p As Long
+    For i = 1 To cnt
+        fin.Add order(i)
+    Next i
+    For i = 1 To n
+        If Not used(i) Then
+            Dim ins As Long
+            ins = 0
+            For p = 1 To fin.Count
+                If StrComp(CStr(arr(fin.Item(p), 14)), CStr(arr(i, 14)), vbTextCompare) = 0 Then ins = p
+            Next p
+            If ins = 0 Then
+                fin.Add i
+            Else
+                fin.Add i, , , ins
+            End If
+        End If
+    Next i
+    ReDim order(1 To fin.Count)
+    For i = 1 To fin.Count
+        order(i) = fin.Item(i)
+    Next i
+
+    ' --- rebuild rows in visit order, filling F / G / H ---
+    Dim newArr As Variant
+    ReDim newArr(1 To n, 1 To 17)
+    Dim src As Long, gv As Variant
+    For i = 1 To n
+        src = order(i)
+        For j = 1 To 17
+            newArr(i, j) = arr(src, j)
+        Next j
+
+        ' F / G / H: Gemini values when available (drv, time, dist-from-prev)
+        If hasGem Then
+            If gem.Exists(CStr(arr(src, 2))) Then
+                gv = gem.Item(CStr(arr(src, 2)))
+                If Len(CStr(gv(1))) > 0 Then newArr(i, 6) = CStr(gv(1))
+                If Len(CStr(gv(3))) > 0 Then newArr(i, 7) = CStr(gv(3))
+                If Len(CStr(gv(2))) > 0 Then newArr(i, 8) = CStr(gv(2))
+            End If
+        End If
+        ' computed fallback for rows missing from Gemini
+        If Len(CStr(newArr(i, 6))) = 0 And ok(src) Then
+            newArr(i, 6) = IIf(fsOsm(src), "", "~") & Format(fromStart(src), "0.0")
+            If fsOsm(src) Then
+                newArr(i, 7) = Format(fsDur(src) / 60, "0") & " mins"
+            End If
+        End If
+
+        ' H fallback: distance from the previous stop in the new order
+        If i > 1 And Len(CStr(newArr(i, 8))) = 0 Then
+            If ok(src) And ok(order(i - 1)) Then
+                km = DriveKm(lat(order(i - 1)), lon(order(i - 1)), lat(src), lon(src), isOsm, dur)
+                If km < 0.05 Then
+                    newArr(i, 8) = "0 km"
+                Else
+                    newArr(i, 8) = IIf(isOsm, "", "~") & Format(km, "0.0") & " km"
+                End If
+            End If
+        End If
+
+        If i Mod 10 = 0 Then
+            Application.StatusBar = "Auto-route: writing " & i & " of " & n
+        End If
+        DoEvents
+    Next i
+
+    ws.Range("A2").Resize(n, 17).Value = newArr
+
+    ' array writes coerce numeric-looking strings - re-apply text fix
+    For i = 1 To n
+        ws.Cells(i + 1, 2).Value = "'" & CStr(newArr(i, 2))
+        ws.Cells(i + 1, 3).Value = "'" & CStr(newArr(i, 3))
+        ws.Cells(i + 1, 11).Value = "'" & CStr(newArr(i, 11))
+        ws.Cells(i + 1, 17).Value = "'" & CStr(newArr(i, 17))
+    Next i
+
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    TraceLog "autoroute complete"
+    Exit Sub
+fail:
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    WarnOrRaise quiet, "Auto-route skipped: " & Err.Description & vbCrLf & _
+                "The sheet keeps the sorted list with blank distances.", "Route extractor"
+End Sub
+
+' Loads the newest Gemini_*.xlsx from the given folder. Headers are
+' located by name so different Gemini layouts still work.
+' Returns a Dictionary: order number -> Array(rank, driving km from
+' start, distance from previous stop, drive time, straight-line km)
+Private Function LoadGemini(ByVal folderPath As String) As Object
+    Set LoadGemini = Nothing
+    If Len(folderPath) = 0 Then Exit Function
+
+    Dim gemFile As String
+    gemFile = Dir(folderPath & "\Gemini_*.xlsx")
+    If Len(gemFile) = 0 Then Exit Function
+    Dim gemPath As String
+    gemPath = folderPath & "\" & gemFile
+    TraceLog "gemini file: " & gemPath
+
+    Dim gwb As Workbook
+    Set gwb = Application.Workbooks.Open(gemPath, ReadOnly:=True)
+    Dim gws As Worksheet
+    Set gws = Nothing
+    On Error Resume Next
+    Set gws = gwb.Worksheets("Sorted_Work_Orders")
+    On Error GoTo 0
+    If gws Is Nothing Then
+        gwb.Close False
+        Exit Function
+    End If
+
+    Dim hRow As Long
+    Dim rLoop As Long
+    hRow = 0
+    For rLoop = 1 To 8
+        If StrComp(Trim$(SafeStr(gws.Cells(rLoop, 2).Value2)), "Order Number", vbTextCompare) = 0 Then
+            hRow = rLoop
+            Exit For
+        End If
+    Next rLoop
+    If hRow = 0 Then
+        gwb.Close False
+        Exit Function
+    End If
+
+    Dim cRank As Long
+    Dim cOrd As Long
+    Dim cDrv As Long
+    Dim cPrev As Long
+    Dim cTime As Long
+    Dim cStr As Long
+    Dim cLoop As Long
+    Dim hv As String
+    cRank = 0
+    cOrd = 0
+    cDrv = 0
+    cPrev = 0
+    cTime = 0
+    cStr = 0
+    For cLoop = 1 To 15
+        hv = Trim$(SafeStr(gws.Cells(hRow, cLoop).Value2))
+        If Left$(hv, 4) = "Rank" Then cRank = cLoop
+        If StrComp(hv, "Order Number", vbTextCompare) = 0 Then cOrd = cLoop
+        If StrComp(hv, "Est. Driving Distance (km)", vbTextCompare) = 0 Then cDrv = cLoop
+        If InStr(1, hv, "Previous Stop", vbTextCompare) > 0 Then cPrev = cLoop
+        If StrComp(hv, "Est. Drive Time", vbTextCompare) = 0 Then cTime = cLoop
+        If InStr(1, hv, "Straight-Line", vbTextCompare) > 0 Then cStr = cLoop
+    Next cLoop
+    If cOrd = 0 Or cDrv = 0 Then
+        gwb.Close False
+        Exit Function
+    End If
+
+    Dim dict As Object
+    Set dict = CreateObject("Scripting.Dictionary")
+    Dim lastRow As Long
+    lastRow = gws.Cells(gws.Rows.Count, cOrd).End(xlUp).Row
+    Dim pLoop As Long
+    Dim ordKey As String
+    For pLoop = hRow + 1 To lastRow
+        ordKey = Trim$(SafeStr(gws.Cells(pLoop, cOrd).Value2))
+        If Len(ordKey) > 0 And StrComp(ordKey, "NA", vbTextCompare) <> 0 Then
+            dict.Item(ordKey) = Array(SafeStr(gws.Cells(pLoop, cRank).Value2), SafeStr(gws.Cells(pLoop, cDrv).Value2), SafeStr(gws.Cells(pLoop, cPrev).Value2), SafeStr(gws.Cells(pLoop, cTime).Value2), SafeStr(gws.Cells(pLoop, cStr).Value2))
+        End If
+    Next pLoop
+    gwb.Close False
+    TraceLog "gemini parsed: " & dict.Count & " orders"
+    Set LoadGemini = dict
+End Function
+
+' Geocodes an address via free OpenStreetMap Nominatim (max 1 request
+' per second). Results are cached in the hidden sheet "_GEO_CACHE" of
+' the data workbook so daily re-runs skip already-known addresses.
+Private Function GeoCodeCached(ByVal wb As Workbook, ByVal query As String, _
+                               ByRef lat As Double, ByRef lon As Double) As Boolean
+    On Error GoTo fail
+    Dim wsCache As Worksheet, c As Long
+    On Error Resume Next
+    Set wsCache = wb.Worksheets("_GEO_CACHE")
+    On Error GoTo fail
+    If Not wsCache Is Nothing Then
+        For c = 2 To wsCache.Cells(wsCache.Rows.Count, 1).End(xlUp).Row
+            If StrComp(CStr(wsCache.Cells(c, 1).Value2), query, vbTextCompare) = 0 Then
+                lat = CDbl(wsCache.Cells(c, 2).Value2)
+                lon = CDbl(wsCache.Cells(c, 3).Value2)
+                GeoCodeCached = True
+                Exit Function
+            End If
+        Next c
+    End If
+
+    Dim resp As String, re As Object, m As Object
+    resp = HttpGet("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=au&q=" & _
+                   Application.WorksheetFunction.EncodeURL(query))
+    If Len(resp) = 0 Then
+        Application.Wait Now + TimeSerial(0, 0, 2)
+        resp = HttpGet("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=au&q=" & _
+                       Application.WorksheetFunction.EncodeURL(query))
+    End If
+    Application.Wait Now + TimeSerial(0, 0, 1)   ' Nominatim usage policy: 1 request/sec
+    If Len(resp) = 0 Then Exit Function
+
+    Set re = CreateObject("VBScript.RegExp")
+    re.Pattern = """lat"":""(-?\d+\.?\d*)"",""lon"":""(-?\d+\.?\d*)"""
+    Set m = re.Execute(resp)
+    If m.Count = 0 Then Exit Function
+
+    lat = CDbl(m(0).SubMatches(0))
+    lon = CDbl(m(0).SubMatches(1))
+
+    If wsCache Is Nothing Then
+        Set wsCache = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+        wsCache.Name = "_GEO_CACHE"
+        wsCache.Visible = xlSheetVeryHidden
+        wsCache.Cells(1, 1).Value = "Query"
+        wsCache.Cells(1, 2).Value = "Lat"
+        wsCache.Cells(1, 3).Value = "Lon"
+    End If
+    Dim r As Long
+    r = wsCache.Cells(wsCache.Rows.Count, 1).End(xlUp).Row + 1
+    wsCache.Cells(r, 1).Value = query
+    wsCache.Cells(r, 2).Value = lat
+    wsCache.Cells(r, 3).Value = lon
+
+    GeoCodeCached = True
+    Exit Function
+fail:
+    GeoCodeCached = False
+End Function
+
+' Approximate driving distance in km via the free OSRM routing server.
+' Falls back to straight-line (haversine) km when the request fails.
+' Also returns the driving duration in seconds via durSec.
+Private Function DriveKm(ByVal lat1 As Double, ByVal lon1 As Double, _
+                         ByVal lat2 As Double, ByVal lon2 As Double, _
+                         ByRef isOsm As Boolean, _
+                         Optional ByRef durSec As Double = 0) As Double
+    isOsm = False
+    durSec = 0
+    Dim url As String, resp As String, re As Object, m As Object
+    url = "https://router.project-osrm.org/route/v1/driving/" & _
+          Replace(Format(lon1, "0.000000"), ",", ".") & "," & Replace(Format(lat1, "0.000000"), ",", ".") & ";" & _
+          Replace(Format(lon2, "0.000000"), ",", ".") & "," & Replace(Format(lat2, "0.000000"), ",", ".") & _
+          "?overview=false"
+    resp = HttpGet(url)
+    If Len(resp) > 0 Then
+        Set re = CreateObject("VBScript.RegExp")
+        re.Pattern = """distance"":(\d+(?:\.\d+)?)"
+        Set m = re.Execute(resp)
+        If m.Count > 0 Then
+            DriveKm = CDbl(m(0).SubMatches(0)) / 1000
+            isOsm = True
+            Dim re2 As Object, m2 As Object
+            Set re2 = CreateObject("VBScript.RegExp")
+            re2.Pattern = """duration"":(\d+(?:\.\d+)?)"
+            Set m2 = re2.Execute(resp)
+            If m2.Count > 0 Then durSec = CDbl(m2(0).SubMatches(0))
+            Exit Function
+        End If
+    End If
+    DriveKm = HavKm(lat1, lon1, lat2, lon2)
+End Function
+
+' Straight-line distance between two GPS points, in km.
+Private Function HavKm(ByVal lat1 As Double, ByVal lon1 As Double, _
+                       ByVal lat2 As Double, ByVal lon2 As Double) As Double
+    Const PI As Double = 3.14159265358979
+    Dim p1 As Double, p2 As Double, dp As Double, dl As Double, a As Double
+    p1 = lat1 * PI / 180
+    p2 = lat2 * PI / 180
+    dp = (lon2 - lon1) * PI / 180
+    dl = (lat2 - lat1) * PI / 180
+    a = Sin(dl / 2) ^ 2 + Cos(p1) * Cos(p2) * Sin(dp / 2) ^ 2
+    HavKm = 6371 * 2 * Atn(Sqr(a) / Sqr(1 - a))
+End Function
+
+' Simple HTTP GET with timeouts; returns "" on any failure.
+Private Function HttpGet(ByVal url As String) As String
+    On Error GoTo fail
+    Dim http As Object
+    Set http = CreateObject("WinHttp.WinHttpRequest.5.1")
+    http.SetTimeouts 10000, 10000, 20000, 30000
+    http.Open "GET", url, False
+    http.setRequestHeader "User-Agent", "DownerRoutePlanner/1.0 (personal daily use)"
+    http.Send
+    HttpGet = http.ResponseText
+    Exit Function
+fail:
+    HttpGet = ""
+End Function
+
+'===============================================================
+' v3 extraction helpers
+'===============================================================
+
+' "31/9-15 BALMORAL ST" -> "31", "UNITS 21-24/17-19 OSULLIVAN RD" ->
+' "UNITS 21-24", "F/210 CLEVELAND ST" -> "F", no unit -> ""
+Private Function ExtractUnit(ByVal addr As String) As String
+    Dim re As Object, m As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = True
+    re.Pattern = "^\s*([^/]+)/(\d+(-\d+)?[A-Za-z]?)\s+"
+    Set m = re.Execute(addr)
+    If m.Count > 0 Then
+        ExtractUnit = Trim$(m(0).SubMatches(0))
+    Else
+        ExtractUnit = ""
+    End If
+End Function
+
+' First mobile/landline number starting with 02 or 04, e.g.
+' "Tnt Brett 0455467011 called..." -> "0455467011"
+Private Function ExtractPhone(ByVal title As String) As String
+    Dim re As Object, m As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.Pattern = "0[24][\d\s\-]{7,11}"
+    Set m = re.Execute(title)
+    If m.Count > 0 Then
+        ExtractPhone = m(0).Value
+        ' trim trailing spaces/dashes (e.g. "0404451608 -" -> "0404451608")
+        re.Pattern = "[\s\-]+$"
+        ExtractPhone = re.Replace(ExtractPhone, "")
+    Else
+        ExtractPhone = ""
+    End If
+End Function
+
+' Best-effort name from the job description (free text, ~85-90%
+' accurate). Uses: "Tenant <Name>...", "TNT <Name>...",
+' "<CAPS NAME> - Mobile:", or the words right before the phone.
+Private Function ExtractName(ByVal title As String, ByVal phone As String) As String
+    ' NOTE: IgnoreCase is OFF - VBScript applies it to character
+    ' classes too, which breaks the capital-letter name detection.
+    ' Keywords are written case-explicit instead.
+    Dim re As Object, m As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = False
+    Dim t As String
+    t = title
+
+    ' strip common noise prefixes
+    re.Pattern = "^\s*([Rr][Ee][Cc][Aa][Ll][Ll]\s+[Ww][Oo]-?\S+|[Cc][Ss][Oo]|[Mm][Hh][Rr]|[Mm]y\s*[Hh]ousing|[Ii][Nn][Tt][Ee][Rr][Nn][Aa][Ll][^A-Za-z]*|[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll][^A-Za-z]*)[:\- ]*"
+    t = re.Replace(t, "")
+
+    ' 1) Tenant <Name> ...
+    re.Pattern = "[Tt]enant\s+(?:[Mm]r|[Mm]rs|[Mm]s|[Mm]iss|[Dd]r)?\s*([A-Z][A-Za-z'\-\.]+(?:\s+[A-Z][A-Za-z'\-\.]+){0,3})"
+    Set m = re.Execute(t)
+    If m.Count > 0 Then
+        ExtractName = CleanName(m(0).SubMatches(0))
+        Exit Function
+    End If
+
+    ' 2) TNT <Name> ...
+    re.Pattern = "[Tt][Nn][Tt]\s*-?\s*(?:[Cc]alled|[Aa]dvis(?:es|ed)|[Rr]eport(?:s|ed))?\s*([A-Z][A-Za-z'\-\.]+(?:\s+[A-Z][A-Za-z'\-\.]+){0,3})"
+    Set m = re.Execute(t)
+    If m.Count > 0 Then
+        ExtractName = CleanName(m(0).SubMatches(0))
+        Exit Function
+    End If
+
+    ' 3) CAPS NAME before "Mobile"
+    re.Pattern = "([A-Z][A-Z'\-\.]+(?:\s+[A-Z][A-Z'\-\.]+){1,3})\s*-?\s*[Mm]obile"
+    Set m = re.Execute(t)
+    If m.Count > 0 Then
+        ExtractName = CleanName(m(0).SubMatches(0))
+        Exit Function
+    End If
+
+    ' 4) words right before the phone number
+    If Len(phone) > 0 Then
+        Dim pos As Long
+        pos = InStr(1, t, phone, vbTextCompare)
+        If pos > 1 Then
+            re.Pattern = "([A-Z][A-Za-z'\-\.]+(?:\s+[A-Z][A-Za-z'\-\.]+){0,2})\s*-?\s*$"
+            Set m = re.Execute(Left$(t, pos - 1))
+            If m.Count > 0 Then
+                ExtractName = CleanName(m(0).SubMatches(0))
+                Exit Function
+            End If
+        End If
+    End If
+
+    ExtractName = ""
+End Function
+
+Private Function CleanName(ByVal s As String) As String
+    ' IgnoreCase OFF on purpose (see ExtractName).
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = False
+    re.Pattern = "\s*(?:[Cc]alled|[Cc]all|[Rr]eports?|[Rr]eported|[Aa]dvis(?:es|ed)|[Mm]ob(?:ile)?|[Pp]hones?|[Ss]aid|[Ss]tates|[Rr]equesting|[Tt]enant|[Tt][Nn][Tt])\s*-?$"
+    s = re.Replace(s, "")
+    ' strip any noise before the first capital (e.g. "also leaking. Sam" -> "Sam")
+    re.Pattern = "^\s*[a-z0-9][^A-Z]*"
+    s = re.Replace(s, "")
+    ' drop trailing punctuation/dashes left behind (e.g. "RICHARD WALTER JENSEN-")
+    re.Pattern = "[\s\-\.]+$"
+    s = re.Replace(s, "")
+    s = Trim$(s)
+    If Len(s) > 30 Then s = Left$(s, 30)
+    CleanName = s
+End Function
+
+' "Inspect and Report" flag: returns "I&R" when the description
+' mentions inspect and report (or the IAR acronym), else "".
+Private Function HasIR(ByVal title As String) As String
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = False
+    re.Pattern = "[Ii]nspect\s*([Aa]nd|&)?\s*[Rr]eport|[Ii]\s*&\s*[Rr]|\b[Ii][Aa][Rr]\b"
+    If re.Test(title) Then
+        HasIR = "I&R"
+    Else
+        HasIR = ""
+    End If
+End Function
+
+'===============================================================
+' AddSORDetails - run ON the route sheet created by
+' ExtractRouteSheet. Matches each job description against the
+' SOR catalogue for the chosen contract area and adds:
+'   SOR Code | Trade | Rate (ex GST) | ? (uncertain match)
+' Uncertain rows are flagged with "?" and the top alternatives
+' are stored as a cell comment for a one-second fix.
+'===============================================================
+
+Public Sub AddSORDetails()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    If FindCol(ws, "Order Number") = 0 Then
+        MsgBox "This does not look like a route sheet (no 'Order Number' column)." & vbCrLf & _
+               "Run this on the sheet created by ExtractRouteSheet.", vbExclamation, "SOR lookup"
+        Exit Sub
+    End If
+
+    Dim area As String
+    area = InputBox("SOR catalogue contract area (3 / 8 / 9 / 10 / 11 / 12):", "SOR lookup", "12")
+    If StrPtr(area) = 0 Then Exit Sub
+    area = Trim$(area)
+    If Len(area) = 0 Then area = "12"
+
+    AddSORCore ws, area, False
+End Sub
+
+Public Sub AddSORCore(ByVal ws As Worksheet, ByVal area As String, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    TraceLog "SOR: entry area=" & area & " ws=" & SafeStr(ws.Name)
+
+    Dim zOrd As Long, zJob As Long
+    zOrd = FindCol(ws, "Order Number")
+    zJob = FindCol(ws, "Task Title / Work Description")
+    If zOrd = 0 Or zJob = 0 Then
+        WarnOrRaise quiet, "This does not look like a route sheet (no 'Order Number' or" & vbCrLf & _
+                    "'Task Title / Work Description' column)." & vbCrLf & _
+                    "Run this on the sheet created by ExtractRouteSheet.", "SOR lookup"
+        Exit Sub
+    End If
+
+    Dim zPath As String
+    zPath = FindSorCatalogue(ws.Parent.Path, area)
+    If Len(zPath) = 0 Then
+        WarnOrRaise quiet, "No SOR catalogue found for area " & area & " in the DOWNER_SOR_Codes folder.", _
+                    "SOR lookup"
+        Exit Sub
+    End If
+    TraceLog "SOR catalogue: " & zPath
+
+    Application.ScreenUpdating = False
+    Application.Cursor = xlWait
+    Application.StatusBar = "SOR lookup: loading catalogue..."
+
+    Dim zWb As Workbook
+    Set zWb = Application.Workbooks.Open(zPath, ReadOnly:=True)
+    Dim zWs As Worksheet
+    On Error Resume Next
+    Set zWs = zWb.Worksheets("SoR Register")
+    On Error GoTo fail
+    If zWs Is Nothing Then
+        zWb.Close False
+        WarnOrRaise quiet, "The catalogue has no 'SoR Register' sheet.", "SOR lookup"
+        GoTo cleanup
+    End If
+    Dim zLast As Long
+    zLast = zWs.Cells(zWs.Rows.Count, 1).End(xlUp).Row
+    Dim zVals As Variant
+    zVals = zWs.Range(zWs.Cells(1, 1), zWs.Cells(zLast, 21)).Value2
+    zWb.Close False
+
+    Dim zCode() As String
+    Dim zComp() As String
+    Dim zType() As String
+    Dim zSub() As String
+    Dim zAct() As String
+    Dim zDesc() As String
+    Dim zTrade() As String
+    Dim zPrice() As String
+    Dim zAll() As String
+    ReDim zCode(2 To zLast)
+    ReDim zComp(2 To zLast)
+    ReDim zType(2 To zLast)
+    ReDim zSub(2 To zLast)
+    ReDim zAct(2 To zLast)
+    ReDim zDesc(2 To zLast)
+    ReDim zTrade(2 To zLast)
+    ReDim zPrice(2 To zLast)
+    ReDim zAll(2 To zLast)
+    Dim zI As Long
+    For zI = 2 To zLast
+        zCode(zI) = SafeStr(zVals(zI, 11))
+        zComp(zI) = " " & LCase$(SafeStr(zVals(zI, 3))) & " "
+        zType(zI) = " " & LCase$(SafeStr(zVals(zI, 5))) & " "
+        zSub(zI) = " " & LCase$(SafeStr(zVals(zI, 7))) & " "
+        zAct(zI) = " " & LCase$(SafeStr(zVals(zI, 9))) & " "
+        zDesc(zI) = " " & LCase$(SafeStr(zVals(zI, 13))) & " "
+        zTrade(zI) = SafeStr(zVals(zI, 15))
+        zPrice(zI) = SafeStr(zVals(zI, 18))
+        zAll(zI) = zComp(zI) & zType(zI) & zSub(zI) & zAct(zI) & zDesc(zI)
+    Next zI
+
+    Dim zRow As Long
+    zRow = ws.Cells(ws.Rows.Count, zOrd).End(xlUp).Row
+    If zRow < 2 Then
+        WarnOrRaise quiet, "No data rows found.", "SOR lookup"
+        GoTo cleanup
+    End If
+    Dim zCol As Long
+    zCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
+    Dim zOut As Long, zOut2 As Long, zOut3 As Long, zOut4 As Long
+    zOut = zCol + 1
+    zOut2 = zCol + 2
+    zOut3 = zCol + 3
+    zOut4 = zCol + 4
+    ws.Cells(1, zOut).Value = "SOR Code"
+    ws.Cells(1, zOut2).Value = "Trade"
+    ws.Cells(1, zOut3).Value = "Rate (ex GST)"
+    ws.Cells(1, zOut4).Value = "?"
+
+    Dim zI2 As Long
+    Dim zKw() As String
+    Dim zKCnt As Long
+    Dim zBest As Long
+    Dim zBestSc As Long
+    Dim zSecondSc As Long
+    Dim zSecondTxt As String
+    Dim zThirdTxt As String
+    Dim zMatched As Long
+    Dim zFlagged As Long
+    Dim zJobS As String
+    Dim zLi As Long
+    Dim zSc As Long
+    Dim zFirstK As String
+    Dim zAlt As String
+    Dim zDbg As String
+    zDbg = ""
+    For zI2 = 2 To zRow
+        zDbg = "row=" & zI2 & " job=" & Left$(SafeStr(ws.Cells(zI2, zJob).Value2), 40)
+        zJobS = SafeStr(ws.Cells(zI2, zJob).Value2)
+        If Len(zJobS) > 0 Then
+            BuildKeywords zJobS, zKw, zKCnt
+            zBest = 0
+            zBestSc = 0
+            zSecondSc = 0
+            zSecondTxt = ""
+            zThirdTxt = ""
+            zFirstK = ""
+            If zKCnt > 0 Then zFirstK = " " & zKw(0) & " "
+            For zLi = 2 To zLast
+                If Len(zCode(zLi)) > 0 Then
+                    If Len(zFirstK) = 0 Or InStr(1, zAll(zLi), zFirstK, vbTextCompare) > 0 Then
+                        zSc = SorScore(zKw, zKCnt, zComp(zLi), zType(zLi), zSub(zLi), zAct(zLi), zDesc(zLi))
+                        If zSc > zBestSc Then
+                            zThirdTxt = zSecondTxt
+                            zSecondSc = zBestSc
+                            If zBest > 0 Then zSecondTxt = zCode(zBest) & " (" & zTrade(zBest) & ")"
+                            zBestSc = zSc
+                            zBest = zLi
+                        ElseIf zSc > 0 And zSc > zSecondSc Then
+                            zSecondSc = zSc
+                            zSecondTxt = zCode(zLi) & " (" & zTrade(zLi) & ")"
+                        End If
+                    End If
+                End If
+            Next zLi
+            If zBest > 0 Then
+                ws.Cells(zI2, zOut).Value = "'" & zCode(zBest)
+                ws.Cells(zI2, zOut2).Value = zTrade(zBest)
+                If Len(zPrice(zBest)) > 0 And IsNumeric(zPrice(zBest)) Then
+                    ws.Cells(zI2, zOut3).Value = CDbl(zPrice(zBest))
+                    ws.Cells(zI2, zOut3).NumberFormat = "$#,##0.00"
+                End If
+                If zBestSc < 6 Or (zSecondSc > 0 And zSecondSc >= zBestSc - 2) Then
+                    ws.Cells(zI2, zOut4).Value = "?"
+                    zFlagged = zFlagged + 1
+                End If
+                zAlt = ""
+                If Len(zSecondTxt) > 0 Then zAlt = zAlt & "2nd: " & zSecondTxt & " | "
+                If Len(zThirdTxt) > 0 Then zAlt = zAlt & "3rd: " & zThirdTxt
+                If Len(zAlt) > 0 Then
+                    On Error Resume Next
+                    ws.Cells(zI2, zOut).ClearComments
+                    ws.Cells(zI2, zOut).AddComment zAlt
+                    On Error GoTo fail
+                End If
+                zMatched = zMatched + 1
+            End If
+        End If
+        If zI2 Mod 20 = 0 Then
+            Application.StatusBar = "SOR lookup: matching " & zI2 & " of " & zRow
+        End If
+        DoEvents
+    Next zI2
+    TraceLog "SOR step: match loop done, matched=" & zMatched
+
+    With ws.Range(ws.Cells(1, zOut), ws.Cells(1, zOut4))
+        .Font.Bold = True
+        .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(112, 48, 160)
+        .HorizontalAlignment = xlCenter
+    End With
+    ws.Columns(zOut).ColumnWidth = 15
+    ws.Columns(zOut2).ColumnWidth = 12
+    ws.Columns(zOut3).ColumnWidth = 13
+    ws.Columns(zOut4).ColumnWidth = 4
+    With ws.Range(ws.Cells(2, zOut), ws.Cells(zRow, zOut4))
+        .Borders.LineStyle = xlContinuous
+        .Borders.Weight = xlThin
+    End With
+    Dim zFlagRng As Range
+    Set zFlagRng = ws.Range(ws.Cells(2, zOut4), ws.Cells(zRow, zOut4))
+    zFlagRng.FormatConditions.AddUniqueValues
+    zFlagRng.FormatConditions(1).SetFirstPriority
+    zFlagRng.FormatConditions(1).DupeUnique = xlDuplicate
+    zFlagRng.FormatConditions(1).Font.Color = RGB(192, 0, 0)
+    zFlagRng.FormatConditions(1).Interior.Color = RGB(255, 199, 206)
+    zFlagRng.FormatConditions(1).StopIfTrue = False
+
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    If Not quiet Then
+        MsgBox "SOR lookup done: " & zMatched & " of " & zRow - 1 & " jobs matched." & vbCrLf & _
+               zFlagged & " flagged with ? - hover the SOR Code for alternatives.", _
+               vbInformation, "SOR lookup"
+    End If
+
+cleanup:
+    Application.ScreenUpdating = True
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    Exit Sub
+fail:
+    Application.ScreenUpdating = True
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    TraceLog "SOR FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ") at " & zDbg
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "SOR lookup"
+    End If
+End Sub
+
+'===============================================================
+' LogGeminiSummary - appends the Suburb_Summary sheet of the daily
+' Gemini export into the cumulative "SUBURB SUMMARY LOG" worksheet
+' of the Inspections Data workbook. Each day's rows stack up under
+' each other, sorted by date (then route stop), ready for a pivot
+' table. Re-running on the same day skips rows already logged.
+'===============================================================
+
+Public Sub LogGeminiSummary()
+    Dim wb As Workbook
+    Set wb = GetDataWorkbook()
+    If wb Is Nothing Then Set wb = ActiveWorkbook
+    If wb Is Nothing Then Exit Sub
+
+    Dim fName As Variant
+    fName = Application.GetOpenFilename("Excel files (*.xlsx), *.xlsx", , _
+             "Pick the Gemini export (the one with a Suburb_Summary sheet)")
+    If VarType(fName) = vbBoolean Then Exit Sub   ' cancelled
+
+    If Not LogGeminiCore(wb, CStr(fName), False) Then
+        MsgBox "Nothing was appended (no Suburb_Summary sheet found, or all rows already logged).", _
+               vbExclamation, "Suburb summary log"
+    End If
+End Sub
+
+Public Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
+                              Optional ByVal quiet As Boolean = False) As Boolean
+    On Error GoTo fail
+    LogGeminiCore = False
+
+    Dim fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If Not fso.FileExists(gemFile) Then
+        WarnOrRaise quiet, "Gemini file not found: " & gemFile, "Suburb summary log"
+        Exit Function
+    End If
+
+    Dim gwb As Workbook
+    Set gwb = Application.Workbooks.Open(gemFile, ReadOnly:=True)
+    Dim gws As Worksheet
+    On Error Resume Next
+    Set gws = gwb.Worksheets("Suburb_Summary")
+    On Error GoTo fail
+    If gws Is Nothing Then
+        gwb.Close False
+        WarnOrRaise quiet, "The picked file has no 'Suburb_Summary' sheet.", "Suburb summary log"
+        Exit Function
+    End If
+
+    ' read the summary block (title rows 1-2, blank 3, header 4, data from 5)
+    Dim gLast As Long
+    gLast = gws.Cells(gws.Rows.Count, 1).End(xlUp).Row
+    If gLast < 5 Then
+        gwb.Close False
+        WarnOrRaise quiet, "The Suburb_Summary sheet is empty.", "Suburb summary log"
+        Exit Function
+    End If
+    Dim gData As Variant
+    gData = gws.Range("A4:J" & gLast).Value2
+    gwb.Close False
+
+    ' find or create the log sheet
+    Dim logWs As Worksheet
+    On Error Resume Next
+    Set logWs = wb.Worksheets("SUBURB SUMMARY LOG")
+    On Error GoTo fail
+    If logWs Is Nothing Then
+        Set logWs = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+        logWs.Name = "SUBURB SUMMARY LOG"
+        logWs.Range("A1:J1").Value = Array("Date", "Day", "Route Stop #", "Building Suburb", _
+                                           "Region / Corridor", "Avg Driving Distance (km)", _
+                                           "Total Work Orders", "24H Urgent", "5D Priority", _
+                                           "10D / 18D-A Routine")
+        With logWs.Range("A1:J1")
+            .Font.Bold = True
+            .Font.Color = RGB(255, 255, 255)
+            .Interior.Color = RGB(31, 78, 121)
+            .HorizontalAlignment = xlCenter
+        End With
+    End If
+    Dim logLast As Long
+    logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
+
+    ' append each summary row (skip empty rows and the TOTAL row)
+    Dim i As Long, j As Long, r As Long
+    Dim dt As Variant, subb As String, stopNo As String, dup As Boolean
+    Dim appended As Long
+    For i = 2 To UBound(gData, 1)
+        dt = gData(i, 1)
+        subb = SafeStr(gData(i, 4))
+        stopNo = SafeStr(gData(i, 3))
+        If Len(subb) > 0 And Len(stopNo) > 0 Then
+            ' skip if this date + suburb is already in the log
+            dup = False
+            For r = 2 To logLast
+                If StrComp(CStr(logWs.Cells(r, 1).Value2), CStr(dt), vbTextCompare) = 0 And _
+                   StrComp(SafeStr(logWs.Cells(r, 4).Value2), subb, vbTextCompare) = 0 Then
+                    dup = True
+                    Exit For
+                End If
+            Next r
+            If Not dup Then
+                logLast = logLast + 1
+                For j = 1 To 10
+                    logWs.Cells(logLast, j).Value = gData(i, j)
+                Next j
+                If IsDate(dt) Then logWs.Cells(logLast, 2).Value = Format$(dt, "ddd")
+                appended = appended + 1
+            End If
+        End If
+    Next i
+
+    If appended = 0 Then
+        TraceLog "summary log: nothing new to append"
+        LogGeminiCore = False
+        Exit Function
+    End If
+
+    ' sort the whole log by date then route stop number
+    With logWs.Sort
+        .SortFields.Clear
+        .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=logWs.Range("C2:C" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SetRange logWs.Range("A1:J" & logLast)
+        .Header = xlYes
+        .MatchCase = False
+        .Orientation = xlTopToBottom
+        .Apply
+    End With
+
+    ' formatting
+    logWs.Range("A2:A" & logLast).NumberFormat = "dd/mm/yyyy"
+    With logWs.Range("A1:J" & logLast)
+        .Borders.LineStyle = xlContinuous
+        .Borders.Weight = xlThin
+    End With
+    logWs.Columns("A").ColumnWidth = 12
+    logWs.Columns("B").ColumnWidth = 6
+    logWs.Columns("C").ColumnWidth = 11
+    logWs.Columns("D").ColumnWidth = 18
+    logWs.Columns("E").ColumnWidth = 22
+    logWs.Columns("F").ColumnWidth = 21
+    logWs.Columns("G").ColumnWidth = 15
+    logWs.Columns("H").ColumnWidth = 9
+    logWs.Columns("I").ColumnWidth = 9
+    logWs.Columns("J").ColumnWidth = 17
+    logWs.Range("A1:J1").AutoFilter
+    On Error Resume Next
+    logWs.Activate
+    logWs.Range("A1").Select
+    On Error GoTo fail
+
+    TraceLog "summary log: appended " & appended & " rows, total " & logLast - 1
+    LogGeminiCore = True
+    If Not quiet Then
+        MsgBox "Appended " & appended & " rows to SUBURB SUMMARY LOG." & vbCrLf & _
+               "The log now has " & logLast - 1 & " rows, sorted by date." & vbCrLf & vbCrLf & _
+               "Insert > PivotTable on this sheet to pivot by date/suburb.", _
+               vbInformation, "Suburb summary log"
+    End If
+    Exit Function
+
+fail:
+    TraceLog "SUMMARY FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Suburb summary log"
+    End If
+    LogGeminiCore = False
+End Function
+
+'===============================================================
+' SortByDistance - run ON the route sheet AFTER pasting the
+' Gemini list. Sorts all rows by Est. Driving Distance (km),
+' closest first (rows with no distance sink to the bottom), and
+' renumbers the Rank column 1..n. Hyperlinks, conditional
+' formatting and SOR columns move with their rows.
+'===============================================================
+
+Public Sub SortByDistance(Optional ByVal quiet As Boolean = False)
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim cDist As Long, cRank As Long
+    cDist = FindCol(ws, "Est. Driving Distance (km)")
+    cRank = FindCol(ws, "Rank")
+    If cDist = 0 Or cRank = 0 Then
+        WarnOrRaise quiet, "This does not look like a route sheet (no 'Rank' or" & vbCrLf & _
+                    "'Est. Driving Distance (km)' column)." & vbCrLf & _
+                    "Run this on the sheet created by ExtractRouteSheet, after pasting Gemini.", _
+                    "Sort by distance"
+        Exit Sub
+    End If
+
+    Dim lastRow As Long, lastCol As Long
+    lastRow = ws.Cells(ws.Rows.Count, cDist).End(xlUp).Row
+    If lastRow < 2 Then Exit Sub
+    lastCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
+
+    Application.ScreenUpdating = False
+    With ws.Sort
+        .SortFields.Clear
+        .SortFields.Add2 Key:=ws.Cells(2, cDist).Resize(lastRow - 1, 1), _
+                         SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SetRange ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, lastCol))
+        .Header = xlYes
+        .MatchCase = False
+        .Orientation = xlTopToBottom
+        .Apply
+    End With
+
+    ' renumber Rank 1..n (blank distances sit at the bottom)
+    Dim i As Long
+    For i = 2 To lastRow
+        ws.Cells(i, cRank).Value = i - 1
+    Next i
+    Application.ScreenUpdating = True
+
+    If Not quiet Then
+        MsgBox "Sorted " & lastRow - 1 & " rows by distance (closest first) and" & vbCrLf & _
+               "renumbered the Rank column.", vbInformation, "Sort by distance"
+    End If
+End Sub
+
+' Diagnostic wrapper: runs AddSORCore and traps ANY error inside VBA
+' so no dialog can appear when driven from automation/tests.
+Public Sub TestWrapSOR(ByVal ws As Worksheet, ByVal area As String)
+    On Error GoTo fail
+    AddSORCore ws, area, True
+    TraceLog "SOR WRAP: completed OK"
+    Exit Sub
+fail:
+    TraceLog "SOR WRAP ERR: " & Err.Number & " " & Err.Description & " line " & Erl
+    Err.Clear
+End Sub
+
+' Finds the SOR catalogue file for a contract area in the
+' DOWNER_SOR_Codes folder next to the workbook.
+Private Function FindSorCatalogue(ByVal folderPath As String, ByVal area As String) As String
+    FindSorCatalogue = ""
+    Dim base As String, f As String
+    base = folderPath & "\DOWNER_SOR_Codes"
+    TraceLog "FSC: checking " & base
+    ' OneDrive cloud URLs (https://d.docs.live.net/...) are not real
+    ' local folders - Dir fails on them with error 52. Use the local
+    ' mirrored folder instead.
+    If Left$(LCase$(folderPath), 4) = "http" Then
+        base = ""
+    Else
+        On Error Resume Next
+        If Len(Dir(base, vbDirectory)) = 0 Then base = ""
+        On Error GoTo 0
+    End If
+    If Len(base) = 0 Then
+        base = "C:\Users\ashok\OneDrive\NOblox\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
+        TraceLog "FSC: fallback to " & base
+    End If
+    f = Dir(base & "\Spotless - Schedule 08 - SoR Catalogue - Area " & area & "*.xlsx")
+    TraceLog "FSC: found " & f
+    If Len(f) > 0 Then FindSorCatalogue = base & "\" & f
+End Function
+
+' Splits a job description into useful search words (noise removed).
+Private Sub BuildKeywords(ByVal txt As String, ByRef kw() As String, ByRef kCnt As Long)
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.Global = True
+    re.IgnoreCase = True
+    re.Pattern = "[A-Za-z]{3,}"
+    Dim ms As Object, m As Object
+    Set ms = re.Execute(txt)
+    ReDim kw(0 To ms.Count * 3)  ' room for word + singular + gerund folds
+    kCnt = 0
+    Dim stops As String
+    stops = " the a an and or in on at for to of with from that there was were has have had is " & _
+            " are be been this no not reports report reported reporting states tenant tnt name " & _
+            " contact unit called advises advised mob mobile phone damage damaged significant " & _
+            " minor hp asset none internal common areas front back work working also then just " & _
+            " says said states requesting advised states states "
+    Dim w As String
+    For Each m In ms
+        w = LCase$(m.Value)
+        If InStr(1, stops, " " & w & " ", vbTextCompare) = 0 Then
+            kw(kCnt) = w
+            kCnt = kCnt + 1
+            ' simple singular / gerund folds: lights->light, leaking->leak
+            If Right$(w, 1) = "s" And Len(w) > 4 Then
+                kw(kCnt) = Left$(w, Len(w) - 1)
+                kCnt = kCnt + 1
+            End If
+            If Right$(w, 3) = "ing" And Len(w) > 5 Then
+                kw(kCnt) = Left$(w, Len(w) - 3)
+                kCnt = kCnt + 1
+            End If
+        End If
+    Next
+    If kCnt > 12 Then kCnt = 12
+End Sub
+
+' Scores one catalogue line against the job keywords. Structured
+' fields weigh much more than the long description.
+Private Function SorScore(ByRef kw() As String, ByVal kCnt As Long, _
+                          ByVal comp As String, ByVal typ As String, ByVal subc As String, _
+                          ByVal act As String, ByVal desc As String) As Long
+    SorScore = 0
+    Dim k As Long, hay As String
+    For k = 0 To kCnt - 1
+        hay = " " & kw(k) & " "
+        If InStr(1, comp, hay, vbTextCompare) > 0 Then
+            SorScore = SorScore + 8
+        ElseIf InStr(1, subc, hay, vbTextCompare) > 0 Then
+            SorScore = SorScore + 6
+        ElseIf InStr(1, typ, hay, vbTextCompare) > 0 Then
+            SorScore = SorScore + 5
+        ElseIf InStr(1, act, hay, vbTextCompare) > 0 Then
+            SorScore = SorScore + 3
+        ElseIf InStr(1, desc, hay, vbTextCompare) > 0 Then
+            SorScore = SorScore + 1
+        End If
+    Next k
 End Function
 
 '===============================================================
@@ -412,339 +1679,6 @@ fail:
         MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Prep audit sheet"
     End If
 End Sub
-
-'===============================================================
-' v2: auto-routing. Orders the stops nearest-neighbour from the
-' start point and fills the Distance column with approximate
-' driving km (free OSRM routing; falls back to straight-line km).
-' Geocoding uses free OpenStreetMap Nominatim with a hidden
-' cache sheet so repeat runs are fast.
-'===============================================================
-
-Private Sub AutoRoute(ByVal wb As Workbook, ByVal ws As Worksheet, ByVal n As Long, _
-                      ByVal startAddr As String, ByVal groupSuburbs As Boolean, _
-                      ByVal quiet As Boolean)
-    On Error GoTo fail
-    Application.StatusBar = "Auto-route: reading rows..."
-    Application.Cursor = xlWait
-
-    Dim arr As Variant
-    arr = ws.Range("A2").Resize(n, 11).Value2
-
-    ' --- geocode the start point ---
-    Dim sLat As Double, sLon As Double
-    If Not GeoCodeCached(wb, startAddr & ", Australia", sLat, sLon) Then
-        WarnOrRaise quiet, "Could not find the start point """ & startAddr & """. " & _
-                    "Check the spelling (e.g. Waitara NSW 2077), or leave the start blank for manual mode.", _
-                    "Route extractor"
-        Application.StatusBar = False
-        Application.Cursor = xlDefault
-        Exit Sub
-    End If
-
-    ' --- geocode every stop ---
-    Dim lat() As Double, lon() As Double, ok() As Boolean
-    ReDim lat(1 To n), lon(1 To n), ok(1 To n)
-    Dim i As Long, j As Long, q As String
-    Dim okCnt As Long
-    okCnt = 0
-    For i = 1 To n
-        q = Trim$(CStr(arr(i, 3))) & ", " & Trim$(CStr(arr(i, 4))) & ", NSW, Australia"
-        ok(i) = GeoCodeCached(wb, q, lat(i), lon(i))
-        If Not ok(i) Then
-            ' fallback: suburb-level lookup so the stop still gets routed
-            ok(i) = GeoCodeCached(wb, Trim$(CStr(arr(i, 4))) & ", NSW, Australia", lat(i), lon(i))
-        End If
-        If ok(i) Then okCnt = okCnt + 1
-        If i Mod 5 = 0 Then
-            Application.StatusBar = "Auto-route: geocoding " & i & " of " & n
-        End If
-        DoEvents
-    Next i
-    TraceLog "autoroute: geocoded " & okCnt & " of " & n
-
-    ' --- build the visit order (nearest neighbour) ---
-    Dim order() As Long
-    ReDim order(1 To n)
-    Dim used() As Boolean
-    ReDim used(1 To n)
-    Dim cnt As Long
-    cnt = 0
-    Dim curLat As Double, curLon As Double
-    curLat = sLat
-    curLon = sLon
-
-    If groupSuburbs Then
-        ' suburb by suburb: nearest block first, nearest-neighbour inside each block
-        Dim suburbs As Collection
-        Set suburbs = New Collection
-        Dim key As String, sb As Long
-        For i = 1 To n
-            key = CStr(arr(i, 8))
-            On Error Resume Next
-            suburbs.Add key, key
-            On Error GoTo fail
-        Next i
-        Dim bestS As Long, bestStart As Long, bestD As Double, d As Double
-        Dim nearIdx As Long, nearD As Double, idx As Long
-        Do While suburbs.Count > 0
-            bestD = -1
-            bestS = 0
-            For sb = 1 To suburbs.Count
-                key = suburbs.Item(sb)
-                nearD = -1
-                nearIdx = 0
-                For i = 1 To n
-                    If Not used(i) And ok(i) And StrComp(CStr(arr(i, 8)), key, vbTextCompare) = 0 Then
-                        d = HavKm(curLat, curLon, lat(i), lon(i))
-                        If nearD < 0 Or d < nearD Then
-                            nearD = d
-                            nearIdx = i
-                        End If
-                    End If
-                Next i
-                If nearD >= 0 Then
-                    If bestD < 0 Or nearD < bestD Then
-                        bestD = nearD
-                        bestS = sb
-                        bestStart = nearIdx
-                    End If
-                End If
-            Next sb
-            If bestS = 0 Then Exit Do
-            key = suburbs.Item(bestS)
-            suburbs.Remove bestS
-            idx = bestStart
-            Do While idx > 0
-                used(idx) = True
-                cnt = cnt + 1
-                order(cnt) = idx
-                curLat = lat(idx)
-                curLon = lon(idx)
-                idx = 0
-                nearD = -1
-                For i = 1 To n
-                    If Not used(i) And ok(i) And StrComp(CStr(arr(i, 8)), key, vbTextCompare) = 0 Then
-                        d = HavKm(curLat, curLon, lat(i), lon(i))
-                        If nearD < 0 Or d < nearD Then
-                            nearD = d
-                            idx = i
-                        End If
-                    End If
-                Next i
-            Loop
-        Loop
-    Else
-        ' one continuous nearest-neighbour chain over all stops
-        Dim bestIdx As Long
-        Do While cnt < n
-            bestD = -1
-            bestIdx = 0
-            For i = 1 To n
-                If Not used(i) And ok(i) Then
-                    d = HavKm(curLat, curLon, lat(i), lon(i))
-                    If bestD < 0 Or d < bestD Then
-                        bestD = d
-                        bestIdx = i
-                    End If
-                End If
-            Next i
-            If bestIdx = 0 Then Exit Do
-            used(bestIdx) = True
-            cnt = cnt + 1
-            order(cnt) = bestIdx
-            curLat = lat(bestIdx)
-            curLon = lon(bestIdx)
-        Loop
-    End If
-
-    ' stops that could not be geocoded: insert each one right after the
-    ' last routed stop of its own suburb, so suburb blocks stay intact
-    Dim fin As Collection
-    Set fin = New Collection
-    Dim p As Long
-    For i = 1 To cnt
-        fin.Add order(i)
-    Next i
-    For i = 1 To n
-        If Not used(i) Then
-            Dim ins As Long
-            ins = 0
-            For p = 1 To fin.Count
-                If StrComp(CStr(arr(fin.Item(p), 8)), CStr(arr(i, 8)), vbTextCompare) = 0 Then ins = p
-            Next p
-            If ins = 0 Then
-                fin.Add i
-            Else
-                fin.Add i, , , ins
-            End If
-        End If
-    Next i
-    ReDim order(1 To fin.Count)
-    For i = 1 To fin.Count
-        order(i) = fin.Item(i)
-    Next i
-
-    ' --- rebuild rows in visit order and fill the Distance column ---
-    Dim newArr As Variant
-    ReDim newArr(1 To n, 1 To 11)
-    Dim src As Long, km As Double, isOsm As Boolean
-    For i = 1 To n
-        src = order(i)
-        For j = 1 To 11
-            newArr(i, j) = arr(src, j)
-        Next j
-        If i = 1 Then
-            If ok(src) Then
-                km = DriveKm(sLat, sLon, lat(src), lon(src), isOsm)
-                newArr(i, 5) = IIf(isOsm, "", "~") & Format(km, "0.0") & " km from " & startAddr
-            End If
-        Else
-            If ok(src) And ok(order(i - 1)) Then
-                km = DriveKm(lat(order(i - 1)), lon(order(i - 1)), lat(src), lon(src), isOsm)
-                If km < 0.05 Then
-                    newArr(i, 5) = "0 km"
-                Else
-                    newArr(i, 5) = IIf(isOsm, "", "~") & Format(km, "0.0") & " km"
-                End If
-            End If
-        End If
-        If i Mod 10 = 0 Then
-            Application.StatusBar = "Auto-route: driving distances " & i & " of " & n
-        End If
-        DoEvents
-    Next i
-
-    ws.Range("A2").Resize(n, 11).Value = newArr
-
-    ' array writes coerce numeric-looking strings - re-apply text fix
-    For i = 1 To n
-        ws.Cells(i + 1, 2).Value = "'" & CStr(newArr(i, 2))
-        ws.Cells(i + 1, 11).Value = "'" & CStr(newArr(i, 11))
-    Next i
-
-    Application.StatusBar = False
-    Application.Cursor = xlDefault
-    Exit Sub
-fail:
-    Application.StatusBar = False
-    Application.Cursor = xlDefault
-    WarnOrRaise quiet, "Auto-route skipped: " & Err.Description & vbCrLf & _
-                "The sheet keeps the sorted list with blank distances.", "Route extractor"
-End Sub
-
-' Geocodes an address via free OpenStreetMap Nominatim (max 1 request
-' per second). Results are cached in the hidden sheet "_GEO_CACHE" of
-' the data workbook so daily re-runs skip already-known addresses.
-Private Function GeoCodeCached(ByVal wb As Workbook, ByVal query As String, _
-                               ByRef lat As Double, ByRef lon As Double) As Boolean
-    On Error GoTo fail
-    Dim wsCache As Worksheet, c As Long
-    On Error Resume Next
-    Set wsCache = wb.Worksheets("_GEO_CACHE")
-    On Error GoTo fail
-    If Not wsCache Is Nothing Then
-        For c = 2 To wsCache.Cells(wsCache.Rows.Count, 1).End(xlUp).Row
-            If StrComp(CStr(wsCache.Cells(c, 1).Value2), query, vbTextCompare) = 0 Then
-                lat = CDbl(wsCache.Cells(c, 2).Value2)
-                lon = CDbl(wsCache.Cells(c, 3).Value2)
-                GeoCodeCached = True
-                Exit Function
-            End If
-        Next c
-    End If
-
-    Dim resp As String, re As Object, m As Object
-    resp = HttpGet("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=au&q=" & _
-                   Application.WorksheetFunction.EncodeURL(query))
-    If Len(resp) = 0 Then
-        Application.Wait Now + TimeSerial(0, 0, 2)
-        resp = HttpGet("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=au&q=" & _
-                       Application.WorksheetFunction.EncodeURL(query))
-    End If
-    Application.Wait Now + TimeSerial(0, 0, 1)   ' Nominatim usage policy: 1 request/sec
-    If Len(resp) = 0 Then Exit Function
-
-    Set re = CreateObject("VBScript.RegExp")
-    re.Pattern = """lat"":""(-?\d+\.?\d*)"",""lon"":""(-?\d+\.?\d*)"""
-    Set m = re.Execute(resp)
-    If m.Count = 0 Then Exit Function
-
-    lat = CDbl(m(0).SubMatches(0))
-    lon = CDbl(m(0).SubMatches(1))
-
-    If wsCache Is Nothing Then
-        Set wsCache = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
-        wsCache.Name = "_GEO_CACHE"
-        wsCache.Visible = xlSheetVeryHidden
-        wsCache.Cells(1, 1).Value = "Query"
-        wsCache.Cells(1, 2).Value = "Lat"
-        wsCache.Cells(1, 3).Value = "Lon"
-    End If
-    Dim r As Long
-    r = wsCache.Cells(wsCache.Rows.Count, 1).End(xlUp).Row + 1
-    wsCache.Cells(r, 1).Value = query
-    wsCache.Cells(r, 2).Value = lat
-    wsCache.Cells(r, 3).Value = lon
-
-    GeoCodeCached = True
-    Exit Function
-fail:
-    GeoCodeCached = False
-End Function
-
-' Approximate driving distance in km via the free OSRM routing server.
-' Falls back to straight-line (haversine) km when the request fails.
-Private Function DriveKm(ByVal lat1 As Double, ByVal lon1 As Double, _
-                         ByVal lat2 As Double, ByVal lon2 As Double, _
-                         ByRef isOsm As Boolean) As Double
-    isOsm = False
-    Dim url As String, resp As String, re As Object, m As Object
-    url = "https://router.project-osrm.org/route/v1/driving/" & _
-          Replace(Format(lon1, "0.000000"), ",", ".") & "," & Replace(Format(lat1, "0.000000"), ",", ".") & ";" & _
-          Replace(Format(lon2, "0.000000"), ",", ".") & "," & Replace(Format(lat2, "0.000000"), ",", ".") & _
-          "?overview=false"
-    resp = HttpGet(url)
-    If Len(resp) > 0 Then
-        Set re = CreateObject("VBScript.RegExp")
-        re.Pattern = """distance"":(\d+(?:\.\d+)?)"
-        Set m = re.Execute(resp)
-        If m.Count > 0 Then
-            DriveKm = CDbl(m(0).SubMatches(0)) / 1000
-            isOsm = True
-            Exit Function
-        End If
-    End If
-    DriveKm = HavKm(lat1, lon1, lat2, lon2)
-End Function
-
-' Straight-line distance between two GPS points, in km.
-Private Function HavKm(ByVal lat1 As Double, ByVal lon1 As Double, _
-                       ByVal lat2 As Double, ByVal lon2 As Double) As Double
-    Const PI As Double = 3.14159265358979
-    Dim p1 As Double, p2 As Double, dp As Double, dl As Double, a As Double
-    p1 = lat1 * PI / 180
-    p2 = lat2 * PI / 180
-    dp = (lon2 - lon1) * PI / 180
-    dl = (lat2 - lat1) * PI / 180
-    a = Sin(dl / 2) ^ 2 + Cos(p1) * Cos(p2) * Sin(dp / 2) ^ 2
-    HavKm = 6371 * 2 * Atn(Sqr(a) / Sqr(1 - a))
-End Function
-
-' Simple HTTP GET with timeouts; returns "" on any failure.
-Private Function HttpGet(ByVal url As String) As String
-    On Error GoTo fail
-    Dim http As Object
-    Set http = CreateObject("WinHttp.WinHttpRequest.5.1")
-    http.SetTimeouts 10000, 10000, 20000, 30000
-    http.Open "GET", url, False
-    http.setRequestHeader "User-Agent", "DownerRoutePlanner/1.0 (personal daily use)"
-    http.Send
-    HttpGet = http.ResponseText
-    Exit Function
-fail:
-    HttpGet = ""
-End Function
 
 '===============================================================
 ' Helpers
@@ -896,5 +1830,4 @@ Private Sub TraceLog(ByVal msg As String)
     Close #f
     On Error GoTo 0
 End Sub
-
 

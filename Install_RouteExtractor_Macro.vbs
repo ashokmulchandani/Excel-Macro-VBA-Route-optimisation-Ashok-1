@@ -26,6 +26,12 @@ End Sub
 
 Sub Trace(m)
     If silentMode Then WScript.Echo "[trace] " & m
+    On Error Resume Next
+    Dim tf, tfo
+    Set tfo = CreateObject("Scripting.FileSystemObject")
+    Set tf = tfo.OpenTextFile("C:\Users\ashok\AppData\Local\Temp\install_trace.log", 8, True)
+    tf.WriteLine Time & " " & m
+    tf.Close
 End Sub
 
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -49,6 +55,29 @@ On Error GoTo 0
 If createdExcel Then
     xl.Visible = False
 End If
+
+' wait until the Excel instance answers (a dialog box may be open,
+' which makes Excel reject automation calls)
+Dim ready, waited, wbCount
+ready = False
+For waited = 1 To 240
+    On Error Resume Next
+    Err.Clear
+    wbCount = xl.Workbooks.Count
+    If Err.Number = 0 Then
+        ready = True
+        Exit For
+    End If
+    On Error GoTo 0
+    WScript.Sleep 500
+Next
+On Error GoTo 0
+If Not ready Then
+    MsgErr "Excel is busy (a dialog box is probably open). Close any Excel dialog and run this script again."
+    If createdExcel Then xl.Quit
+    WScript.Quit 1
+End If
+
 xl.DisplayAlerts = False
 Trace "Excel attached=" & (Not createdExcel)
 
