@@ -1851,9 +1851,10 @@ End Sub
 
 Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean = False)
     On Error GoTo fail
-    Dim cName As Long, cJob As Long
+    Dim cName As Long, cJob As Long, cPhone As Long
     cName = FindCol(ws, "Name")
     cJob = FindCol(ws, "Task Title / Work Description")
+    cPhone = FindCol(ws, "Phone")
     If cJob = 0 Then
         WarnOrRaise quiet, "This does not look like a route sheet (no" & vbCrLf & _
                     "'Task Title / Work Description' column).", "SMS messages"
@@ -1882,6 +1883,10 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
     Dim firstN As String
     Dim issue As String
     Dim msg As String
+    Dim shortMsg As String
+    Dim phoneNum As String
+    Dim smsLink As String
+    Dim disp As String
     For i = 2 To lastRow
         If cName > 0 Then
             nm = Trim$(SafeStr(ws.Cells(i, cName).Value))
@@ -1900,12 +1905,34 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
             msg = "Hi " & firstN & ", I am Contractor from Housing. Just want to check if your " & _
                   issue & " is fixed. Please feel free to call me or I can call you again. " & _
                   "Thanks and regards, Ashok"
+            ' compact version for the click-to-send link (sms: link bodies
+            ' are limited to ~255 chars - the full text stays in the cell)
+            shortMsg = "Hi " & firstN & ", is your " & ShortIssue(SafeStr(ws.Cells(i, cJob).Value), 45) & _
+                       " fixed? Please call me or I can call you again. Thanks and regards, Ashok"
         Else
             msg = "Hi, I am Contractor from Housing. Just want to check if your " & _
                   issue & " is fixed. Please feel free to call me or I can call you again. " & _
                   "Thanks and regards, Ashok"
+            shortMsg = "Hi, is your " & ShortIssue(SafeStr(ws.Cells(i, cJob).Value), 45) & _
+                       " fixed? Please call me or I can call you again. Thanks and regards, Ashok"
         End If
-        ws.Cells(i, cSms).Value = msg
+        ' click-to-send: sms: link with the tenant's phone and the
+        ' compact message pre-filled (works when Phone Link is set up
+        ' on the PC); the full text stays in the cell for copy-paste
+        If cPhone > 0 Then
+            phoneNum = Replace(SafeStr(ws.Cells(i, cPhone).Value), " ", "")
+            phoneNum = Replace(phoneNum, "-", "")
+        Else
+            phoneNum = ""
+        End If
+        If Len(phoneNum) >= 9 Then
+            smsLink = "sms:" & phoneNum & "?body=" & Application.WorksheetFunction.EncodeURL(shortMsg)
+            ' short display label (HYPERLINK friendly names cap at 255 chars)
+            disp = Replace(Left$(msg, 100), """", "")
+            ws.Cells(i, cSms).Formula = "=HYPERLINK(""" & smsLink & """,""" & disp & """)"
+        Else
+            ws.Cells(i, cSms).Value = msg
+        End If
         ws.Cells(i, cSms).WrapText = True
     Next i
 
@@ -1926,9 +1953,9 @@ fail:
 End Sub
 
 ' Short readable issue from the job description: phones and common
-' lead-in noise stripped, first ~100 characters at a word boundary,
-' lowercased for the middle of the sentence.
-Private Function ShortIssue(ByVal t As String) As String
+' lead-in noise stripped, capped at maxLen characters at a word
+' boundary, lowercased for the middle of the sentence.
+Private Function ShortIssue(ByVal t As String, Optional ByVal maxLen As Long = 100) As String
     Dim re As Object
     Set re = CreateObject("VBScript.RegExp")
     re.IgnoreCase = False
@@ -1941,8 +1968,8 @@ Private Function ShortIssue(ByVal t As String) As String
     t = re.Replace(t, "")
     Dim s As String
     s = Trim$(t)
-    If Len(s) > 100 Then
-        s = Left$(s, 100)
+    If Len(s) > maxLen Then
+        s = Left$(s, maxLen)
         Dim p As Long, q As Long
         p = 0
         For q = Len(s) To 1 Step -1
