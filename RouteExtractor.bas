@@ -1439,13 +1439,158 @@ Public Sub SortByDistance(Optional ByVal quiet As Boolean = False)
 End Sub
 
 '===============================================================
+' DecodeSORColumn - FAST standalone decoder. Reads the SOR Code
+' column already on the sheet (filled by AddSORDetails or
+' AggressiveSORSearch) and adds a "Decoded SOR" column in the
+' cheat-sheet style: COMPONENT / TYPE / SUB COMPONENT / ACTIVITY.
+' No matching loop - a single catalogue pass, so it takes ~2 s.
+'===============================================================
+
+Public Sub DecodeSORColumn()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim area As String
+    area = InputBox("SOR catalogue contract area (3 / 8 / 9 / 10 / 11 / 12):", "Decode SOR", "12")
+    If StrPtr(area) = 0 Then Exit Sub
+    area = Trim$(area)
+    If Len(area) = 0 Then area = "12"
+
+    DecodeSORCore ws, area, False
+End Sub
+
+Public Sub DecodeSORCore(ByVal ws As Worksheet, ByVal area As String, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    TraceLog "DECODE: entry area=" & area
+
+    Dim dOrd As Long
+    dOrd = FindCol(ws, "SOR Code")
+    If dOrd = 0 Then
+        WarnOrRaise quiet, "No 'SOR Code' column on this sheet." & vbCrLf & _
+                    "Run AddSORDetails or AggressiveSORSearch first.", "Decode SOR"
+        Exit Sub
+    End If
+    Dim dRow As Long
+    dRow = ws.Cells(ws.Rows.Count, dOrd).End(xlUp).Row
+    If dRow < 2 Then
+        WarnOrRaise quiet, "No data rows found.", "Decode SOR"
+        Exit Sub
+    End If
+
+    Dim dPath As String
+    dPath = FindSorCatalogue(ws.Parent.Path, area)
+    If Len(dPath) = 0 Then
+        WarnOrRaise quiet, "No SOR catalogue found for area " & area & " in the DOWNER_SOR_Codes folder.", _
+                    "Decode SOR"
+        Exit Sub
+    End If
+
+    Application.ScreenUpdating = False
+    Application.Cursor = xlWait
+    Application.StatusBar = "Decode SOR: loading catalogue..."
+
+    Dim dWb As Workbook
+    Set dWb = Application.Workbooks.Open(dPath, ReadOnly:=True)
+    Dim dWs As Worksheet
+    On Error Resume Next
+    Set dWs = dWb.Worksheets("SoR Register")
+    On Error GoTo fail
+    If dWs Is Nothing Then
+        dWb.Close False
+        WarnOrRaise quiet, "The catalogue has no 'SoR Register' sheet.", "Decode SOR"
+        GoTo cleanup
+    End If
+    Dim dLast As Long
+    dLast = dWs.Cells(dWs.Rows.Count, 1).End(xlUp).Row
+    Dim dVals As Variant
+    dVals = dWs.Range(dWs.Cells(1, 1), dWs.Cells(dLast, 21)).Value2
+    dWb.Close False
+
+    ' one pass: build a code -> decoded lookup
+    Dim dict As Object
+    Set dict = CreateObject("Scripting.Dictionary")
+    Dim dI As Long
+    Dim dCode As String
+    Dim dSubName As String
+    Dim dDec As String
+    For dI = 2 To dLast
+        dCode = SafeStr(dVals(dI, 11))
+        If Len(dCode) > 0 Then
+            If Not dict.Exists(dCode) Then
+                dSubName = SafeStr(dVals(dI, 7))
+                If StrComp(dSubName, "NO SUBCOMPONENT", vbTextCompare) = 0 Or Len(dSubName) = 0 Then
+                    dDec = SafeStr(dVals(dI, 3)) & " / " & SafeStr(dVals(dI, 5)) & " / " & _
+                           SafeStr(dVals(dI, 9))
+                Else
+                    dDec = SafeStr(dVals(dI, 3)) & " / " & SafeStr(dVals(dI, 5)) & " / " & _
+                           dSubName & " / " & SafeStr(dVals(dI, 9))
+                End If
+                dict.Add dCode, dDec
+            End If
+        End If
+    Next dI
+
+    ' write the decoded column
+    Dim dOut As Long
+    dOut = FindCol(ws, "Decoded SOR")
+    If dOut = 0 Then
+        dOut = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+        ws.Cells(1, dOut).Value = "Decoded SOR"
+        With ws.Cells(1, dOut)
+            .Font.Bold = True
+            .Font.Color = RGB(255, 255, 255)
+            .Interior.Color = RGB(31, 78, 121)
+            .HorizontalAlignment = xlCenter
+        End With
+        ws.Columns(dOut).ColumnWidth = 46
+    End If
+    Dim dI2 As Long
+    Dim dDecoded As Long
+    dDecoded = 0
+    For dI2 = 2 To dRow
+        dCode = SafeStr(ws.Cells(dI2, dOrd).Value)
+        If Len(dCode) > 0 Then
+            If dict.Exists(dCode) Then
+                ws.Cells(dI2, dOut).Value = dict.Item(dCode)
+                dDecoded = dDecoded + 1
+            End If
+        End If
+    Next dI2
+    TraceLog "DECODE: decoded " & dDecoded & " rows"
+
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    If Not quiet Then
+        MsgBox "Decoded " & dDecoded & " SOR codes in the Decoded SOR column.", _
+               vbInformation, "Decode SOR"
+    End If
+    Exit Sub
+
+cleanup:
+    Application.ScreenUpdating = True
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    Exit Sub
+fail:
+    Application.ScreenUpdating = True
+    Application.StatusBar = False
+    Application.Cursor = xlDefault
+    TraceLog "DECODE FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Decode SOR"
+    End If
+End Sub
+
+'===============================================================
 ' AggressiveSORSearch - the aggressive cousin of AddSORDetails.
 ' Fills EVERY job with its best-guess SOR code (no blanks unless
-' the job text has no keyword hits at all), adds a "Decoded SOR"
-' column (COMPONENT / TYPE / SUB COMPONENT / ACTIVITY, like the
-' acronyms cheat sheet), and shows low-confidence matches in RED
-' so they stand out for a quick review. High-confidence rows are
-' black. Alternatives are stored as cell comments.
+' the job text has no keyword hits at all), and shows low-confidence
+' matches in RED so they stand out for a quick review. Alternatives
+' are stored as cell comments. Run DecodeSORColumn separately to
+' add the Decoded SOR column (keeps this macro fast).
 '===============================================================
 
 Public Sub AggressiveSORSearch()
@@ -1514,7 +1659,6 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     Dim aTrade() As String
     Dim aPrice() As String
     Dim aAll() As String
-    Dim aDecoded() As String
     ReDim aCode(2 To aLast)
     ReDim aComp(2 To aLast)
     ReDim aType(2 To aLast)
@@ -1524,7 +1668,6 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     ReDim aTrade(2 To aLast)
     ReDim aPrice(2 To aLast)
     ReDim aAll(2 To aLast)
-    ReDim aDecoded(2 To aLast)
     Dim aI As Long
     For aI = 2 To aLast
         aCode(aI) = SafeStr(aVals(aI, 11))
@@ -1536,15 +1679,6 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
         aTrade(aI) = SafeStr(aVals(aI, 15))
         aPrice(aI) = SafeStr(aVals(aI, 18))
         aAll(aI) = aComp(aI) & aType(aI) & aSub(aI) & aAct(aI) & aDesc(aI)
-        Dim aSubName As String
-        aSubName = SafeStr(aVals(aI, 7))
-        If StrComp(aSubName, "NO SUBCOMPONENT", vbTextCompare) = 0 Or Len(aSubName) = 0 Then
-            aDecoded(aI) = SafeStr(aVals(aI, 3)) & " / " & SafeStr(aVals(aI, 5)) & " / " & _
-                           SafeStr(aVals(aI, 9))
-        Else
-            aDecoded(aI) = SafeStr(aVals(aI, 3)) & " / " & SafeStr(aVals(aI, 5)) & " / " & _
-                           aSubName & " / " & SafeStr(aVals(aI, 9))
-        End If
     Next aI
 
     ' reuse existing SOR columns if present, otherwise append new ones
@@ -1554,7 +1688,7 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
         WarnOrRaise quiet, "No data rows found.", "Aggressive SOR search"
         GoTo cleanup
     End If
-    Dim aOut As Long, aOut2 As Long, aOut3 As Long, aDec As Long
+    Dim aOut As Long, aOut2 As Long, aOut3 As Long
     aOut = FindCol(ws, "SOR Code")
     If aOut = 0 Then
         Dim aCol As Long
@@ -1568,11 +1702,6 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     Else
         aOut2 = aOut + 1
         aOut3 = aOut + 2
-    End If
-    aDec = FindCol(ws, "Decoded SOR")
-    If aDec = 0 Then
-        aDec = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
-        ws.Cells(1, aDec).Value = "Decoded SOR"
     End If
 
     ' match every row - aggressive: always take the best guess
@@ -1637,20 +1766,15 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
                     ws.Cells(aI2, aOut3).Value = CDbl(aPrice(aBest))
                     ws.Cells(aI2, aOut3).NumberFormat = "$#,##0.00"
                 End If
-                ws.Cells(aI2, aDec).Value = aDecoded(aBest)
                 aLow = (aBestSc < 6) Or (aSecondSc > 0 And aSecondSc >= aBestSc - 2)
                 If aLow Then
                     ' low confidence -> RED so it stands out for review
                     ws.Cells(aI2, aOut).Font.Color = RGB(192, 0, 0)
                     ws.Cells(aI2, aOut).Interior.Color = RGB(255, 199, 206)
-                    ws.Cells(aI2, aDec).Font.Color = RGB(192, 0, 0)
-                    ws.Cells(aI2, aDec).Interior.Color = RGB(255, 199, 206)
                     aRed = aRed + 1
                 Else
                     ws.Cells(aI2, aOut).Font.Color = RGB(0, 0, 0)
                     ws.Cells(aI2, aOut).Interior.ColorIndex = 0
-                    ws.Cells(aI2, aDec).Font.Color = RGB(0, 0, 0)
-                    ws.Cells(aI2, aDec).Interior.ColorIndex = 0
                 End If
                 aAlt = ""
                 If Len(aSecondTxt) > 0 Then aAlt = aAlt & "2nd: " & aSecondTxt & " | "
@@ -1671,7 +1795,7 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     Next aI2
     TraceLog "AGGRO: filled=" & aFilled & " red=" & aRed
 
-    With ws.Range(ws.Cells(1, aOut), ws.Cells(1, aDec))
+    With ws.Range(ws.Cells(1, aOut), ws.Cells(1, aOut3))
         .Font.Bold = True
         .Font.Color = RGB(255, 255, 255)
         .Interior.Color = RGB(192, 0, 0)
@@ -1680,8 +1804,7 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     ws.Columns(aOut).ColumnWidth = 15
     ws.Columns(aOut2).ColumnWidth = 12
     ws.Columns(aOut3).ColumnWidth = 13
-    ws.Columns(aDec).ColumnWidth = 46
-    With ws.Range(ws.Cells(2, aOut), ws.Cells(aRow, aDec))
+    With ws.Range(ws.Cells(2, aOut), ws.Cells(aRow, aOut3))
         .Borders.LineStyle = xlContinuous
         .Borders.Weight = xlThin
     End With
