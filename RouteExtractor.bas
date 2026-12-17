@@ -4,13 +4,18 @@ Option Explicit
 '===============================================================
 ' RouteExtractor v4 - DOWNER inspections daily route extractor
 '
-' ExtractRouteSheet  -> interactive entry point (prompts)
-' ExtractRouteCore   -> core routine, callable with parameters
-' AddSORDetails      -> SOR code/trade/price lookup on the route sheet
-' LogGeminiSummary   -> appends the Gemini Suburb_Summary into the
-'                       cumulative SUBURB SUMMARY LOG sheet
-' PrepAuditSheet     -> interactive audit-list prep
-' PrepSheet          -> core for PrepAuditSheet (no dialogs)
+' Numbered entry macros (M1-M8, the sequence of a normal day;
+'   M1_ExtractRouteSheet  -> builds the route sheet (prompts)
+'   2_SortByDistance     -> sorts the pasted Gemini list by distance
+'   M3_AddSORDetails      -> SOR Code/Trade/Rate (confident matches)
+'   M4_AggressiveSORSearch-> best-guess codes in Aggressive SOR column
+'   M5_DecodeSORColumn    -> decodes SOR Code + Aggressive SOR columns
+'   6_LogGeminiSummary   -> appends the Gemini Suburb_Summary log
+'   7_BuildSMS           -> WhatsApp click-to-send + SMS Text column
+'   8_PrepAuditSheet     -> audit-list prep (audit days)
+' Core routines (no dialogs, callable with parameters):
+'   ExtractRouteCore, AddSORCore, AggressiveSORCore, DecodeSORCore,
+'   LogGeminiCore, BuildSMSCore, PrepSheet
 '
 ' v4 output columns (match the Rev3 Gemini export 1:1, so the
 ' sorted Gemini list can be pasted straight over columns A-L):
@@ -29,7 +34,7 @@ Option Explicit
 ' duplicate addresses are highlighted red.
 '===============================================================
 
-Public Sub ExtractRouteSheet()
+Public Sub M1_ExtractRouteSheet()
     Dim wb As Workbook
     Set wb = GetDataWorkbook()
     If wb Is Nothing Then Exit Sub
@@ -317,7 +322,7 @@ Public Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As String
                "Run the jobs through Gemini, then paste the sorted list back" & vbCrLf & _
                "over A1:L on this sheet (Paste > Values). Distances and times" & vbCrLf & _
                "come from the Gemini paste." & vbCrLf & vbCrLf & _
-               "Then run AddSORDetails for the SOR codes, and fill APPOINTMENT.", _
+               "Then run M3_AddSORDetails for the SOR codes, and fill APPOINTMENT.", _
                vbInformation, "Route extractor"
     End If
     ExtractRouteCore = True
@@ -975,14 +980,14 @@ End Function
 ' are stored as a cell comment for a one-second fix.
 '===============================================================
 
-Public Sub AddSORDetails()
+Public Sub M3_AddSORDetails()
     Dim ws As Worksheet
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
 
     If FindCol(ws, "Order Number") = 0 Then
         MsgBox "This does not look like a route sheet (no 'Order Number' column)." & vbCrLf & _
-               "Run this on the sheet created by ExtractRouteSheet.", vbExclamation, "SOR lookup"
+               "Run this on the sheet created by M1_ExtractRouteSheet.", vbExclamation, "SOR lookup"
         Exit Sub
     End If
 
@@ -1005,7 +1010,7 @@ Public Sub AddSORCore(ByVal ws As Worksheet, ByVal area As String, Optional ByVa
     If zOrd = 0 Or zJob = 0 Then
         WarnOrRaise quiet, "This does not look like a route sheet (no 'Order Number' or" & vbCrLf & _
                     "'Task Title / Work Description' column)." & vbCrLf & _
-                    "Run this on the sheet created by ExtractRouteSheet.", "SOR lookup"
+                    "Run this on the sheet created by M1_ExtractRouteSheet.", "SOR lookup"
         Exit Sub
     End If
 
@@ -1220,7 +1225,7 @@ End Sub
 ' table. Re-running on the same day skips rows already logged.
 '===============================================================
 
-Public Sub LogGeminiSummary()
+Public Sub M6_LogGeminiSummary()
     Dim wb As Workbook
     Set wb = GetDataWorkbook()
     If wb Is Nothing Then Set wb = ActiveWorkbook
@@ -1392,7 +1397,7 @@ End Function
 ' formatting and SOR columns move with their rows.
 '===============================================================
 
-Public Sub SortByDistance(Optional ByVal quiet As Boolean = False)
+Public Sub M2_SortByDistance(Optional ByVal quiet As Boolean = False)
     Dim ws As Worksheet
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
@@ -1403,7 +1408,7 @@ Public Sub SortByDistance(Optional ByVal quiet As Boolean = False)
     If cDist = 0 Or cRank = 0 Then
         WarnOrRaise quiet, "This does not look like a route sheet (no 'Rank' or" & vbCrLf & _
                     "'Est. Driving Distance (km)' column)." & vbCrLf & _
-                    "Run this on the sheet created by ExtractRouteSheet, after pasting Gemini.", _
+                    "Run this on the sheet created by M1_ExtractRouteSheet, after pasting Gemini.", _
                     "Sort by distance"
         Exit Sub
     End If
@@ -1446,7 +1451,7 @@ End Sub
 ' No matching loop - a single catalogue pass, so it takes ~2 s.
 '===============================================================
 
-Public Sub DecodeSORColumn()
+Public Sub M5_DecodeSORColumn()
     Dim ws As Worksheet
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
@@ -1468,7 +1473,7 @@ Public Sub DecodeSORCore(ByVal ws As Worksheet, ByVal area As String, Optional B
     dOrd = FindCol(ws, "SOR Code")
     If dOrd = 0 Then
         WarnOrRaise quiet, "No 'SOR Code' column on this sheet." & vbCrLf & _
-                    "Run AddSORDetails or AggressiveSORSearch first.", "Decode SOR"
+                    "Run M3_AddSORDetails or M4_AggressiveSORSearch first.", "Decode SOR"
         Exit Sub
     End If
     Dim dRow As Long
@@ -1621,11 +1626,11 @@ End Sub
 ' Fills EVERY job with its best-guess SOR code (no blanks unless
 ' the job text has no keyword hits at all), and shows low-confidence
 ' matches in RED so they stand out for a quick review. Alternatives
-' are stored as cell comments. Run DecodeSORColumn separately to
+' are stored as cell comments. Run M5_DecodeSORColumn separately to
 ' add the Decoded SOR column (keeps this macro fast).
 '===============================================================
 
-Public Sub AggressiveSORSearch()
+Public Sub M4_AggressiveSORSearch()
     Dim ws As Worksheet
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
@@ -1872,7 +1877,7 @@ End Sub
 ' Copy the SMS Message cell into your phone / SMS app.
 '===============================================================
 
-Public Sub BuildSMS()
+Public Sub M7_BuildSMS()
     Dim ws As Worksheet
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
@@ -2144,7 +2149,7 @@ End Function
 ' number, highlights duplicate orders, formats.
 '===============================================================
 
-Public Sub PrepAuditSheet()
+Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
