@@ -1782,6 +1782,191 @@ End Function
 ' number, highlights duplicate orders, formats.
 '===============================================================
 
+Public Sub M9_ExportRouteToMaster()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim d As String
+    d = InputBox("Date for this route export (dd/mm/yyyy):", "Route master", Format(Date, "dd/mm/yyyy"))
+    If StrPtr(d) = 0 Then Exit Sub
+    d = Trim$(d)
+    If Len(d) = 0 Then d = Format(Date, "dd/mm/yyyy")
+
+    ExportRouteToMasterCore ws, d, False
+End Sub
+
+Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    TraceLog "ROUTE MASTER: entry date=" & d
+
+    Dim cOrd As Long
+    cOrd = FindCol(ws, "Order Number")
+    If cOrd = 0 Then
+        WarnOrRaise quiet, "This does not look like a route sheet (no 'Order Number' column).", "Route master"
+        Exit Sub
+    End If
+    Dim lastRow As Long, lastCol As Long
+    lastRow = ws.Cells(ws.Rows.Count, cOrd).End(xlUp).Row
+    If lastRow < 2 Then
+        WarnOrRaise quiet, "No data rows found.", "Route master"
+        Exit Sub
+    End If
+    lastCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
+
+    Dim fso As Object
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Dim masterPath As String
+    masterPath = ws.Parent.Path & "\Route_Master.xlsx"
+    TraceLog "route master file: " & masterPath
+    Dim mWb As Workbook
+    Dim created As Boolean
+    created = False
+    If fso.FileExists(masterPath) Then
+        Set mWb = Application.Workbooks.Open(masterPath)
+        If mWb Is Nothing Then
+            WarnOrRaise quiet, "Cannot open the route master:" & vbCrLf & masterPath, "Route master"
+            Exit Sub
+        End If
+        If mWb.ReadOnly Then
+            mWb.Close False
+            WarnOrRaise quiet, "The route master is open elsewhere (read-only)." & vbCrLf & _
+                        "Close Route_Master.xlsx and run M9_ExportRouteToMaster again.", "Route master"
+            Exit Sub
+        End If
+    Else
+        Set mWb = Application.Workbooks.Add
+        created = True
+    End If
+
+    ' the ROUTE LOG sheet lives inside the master
+    Dim logWs As Worksheet
+    On Error Resume Next
+    Set logWs = mWb.Worksheets("ROUTE LOG")
+    On Error GoTo fail
+    If logWs Is Nothing Then
+        Set logWs = mWb.Worksheets.Add(After:=mWb.Worksheets(mWb.Worksheets.Count))
+        logWs.Name = "ROUTE LOG"
+    End If
+
+    ' header row: Date + the source headers (rewrite if they changed)
+    Dim h As Long
+    Dim hdrSame As Boolean
+    hdrSame = True
+    For h = 1 To lastCol
+        If StrComp(SafeStr(logWs.Cells(1, h + 1).Value), SafeStr(ws.Cells(1, h).Value), vbTextCompare) <> 0 Then
+            hdrSame = False
+            Exit For
+        End If
+    Next h
+    If Not hdrSame Then
+        logWs.Cells(1, 1).Value = "Date"
+        For h = 1 To lastCol
+            logWs.Cells(1, h + 1).Value = ws.Cells(1, h).Value
+        Next h
+        With logWs.Range(logWs.Cells(1, 1), logWs.Cells(1, lastCol + 1))
+            .Font.Bold = True
+            .Font.Color = RGB(255, 255, 255)
+            .Interior.Color = RGB(31, 78, 121)
+            .HorizontalAlignment = xlCenter
+        End With
+    End If
+
+    ' re-export replaces: drop this date's old rows first
+    Dim logLast As Long
+    logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
+    Dim dSerial As Double
+    On Error Resume Next
+    dSerial = CDbl(CDate(d))
+    On Error GoTo fail
+    Dim rr As Long
+    For rr = logLast To 2 Step -1
+        If IsNumeric(logWs.Cells(rr, 1).Value2) Then
+            If CDbl(logWs.Cells(rr, 1).Value2) = dSerial Then
+                logWs.Rows(rr).Delete
+            End If
+        End If
+    Next rr
+    logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
+
+    ' append today's rows as plain values (links stay behind)
+    Dim r As Long, c As Long
+    Dim dtVal As Variant
+    dtVal = d
+    On Error Resume Next
+    dtVal = CDate(d)
+    On Error GoTo fail
+    Dim srcV As Variant
+    For r = 2 To lastRow
+        logLast = logLast + 1
+        logWs.Cells(logLast, 1).Value = dtVal
+        For c = 1 To lastCol
+            srcV = ws.Cells(r, c).Value
+            If VarType(srcV) = vbString Then
+                logWs.Cells(logLast, c + 1).Value = "'" & srcV
+            Else
+                logWs.Cells(logLast, c + 1).Value = srcV
+            End If
+        Next c
+    Next r
+
+    ' sort by date then Rank
+    With logWs.Sort
+        .SortFields.Clear
+        .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=logWs.Range("B2:B" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SetRange logWs.Range(logWs.Cells(1, 1), logWs.Cells(logLast, lastCol + 1))
+        .Header = xlYes
+        .MatchCase = False
+        .Orientation = xlTopToBottom
+        .Apply
+    End With
+
+    ' formatting
+    logWs.Range("A2:A" & logLast).NumberFormat = "dd/mm/yyyy"
+    With logWs.Range(logWs.Cells(1, 1), logWs.Cells(logLast, lastCol + 1))
+        .Borders.LineStyle = xlContinuous
+        .Borders.Weight = xlThin
+    End With
+    logWs.Columns("A").ColumnWidth = 12
+    logWs.Range("A1").AutoFilter
+    On Error Resume Next
+    logWs.Range("A1").Select
+    On Error GoTo fail
+
+    If created Then
+        On Error Resume Next
+        mWb.SaveAs masterPath, 51
+        If Err.Number <> 0 Then
+            On Error GoTo fail
+            WarnOrRaise quiet, "Could not save the route master:" & vbCrLf & masterPath, "Route master"
+            mWb.Close False
+            Exit Sub
+        End If
+        On Error GoTo fail
+    Else
+        mWb.Save
+    End If
+    mWb.Close False
+
+    TraceLog "route master: exported " & lastRow - 1 & " rows for " & d & ", log total " & logLast - 1
+    If Not quiet Then
+        MsgBox "Exported " & lastRow - 1 & " rows for " & d & " to Route_Master.xlsx." & vbCrLf & _
+               "The ROUTE LOG sheet now has " & logLast - 1 & " rows across all days." & vbCrLf & vbCrLf & _
+               "Open Route_Master.xlsx any time for reporting.", _
+               vbInformation, "Route master"
+    End If
+    Exit Sub
+
+fail:
+    TraceLog "ROUTE MASTER FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Route master"
+    End If
+End Sub
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
