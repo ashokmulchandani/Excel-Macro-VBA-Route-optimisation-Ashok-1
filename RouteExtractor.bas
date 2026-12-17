@@ -800,13 +800,39 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
     gData = gws.Range("A4:J" & gLast).Value2
     gwb.Close False
 
-    ' find or create the log sheet
+    ' find or create the MASTER summary workbook next to the daily file
+    ' (one consolidated log for all days - the daily workbook stays clean)
+    Dim masterPath As String
+    masterPath = wb.Path & "\Suburb_Summary_Master.xlsx"
+    TraceLog "summary master: " & masterPath
+    Dim mWb As Workbook
+    Dim createdMaster As Boolean
+    createdMaster = False
+    If fso.FileExists(masterPath) Then
+        Set mWb = Application.Workbooks.Open(masterPath)
+        If mWb Is Nothing Then
+            WarnOrRaise quiet, "Cannot open the summary master:" & vbCrLf & masterPath, "Suburb summary log"
+            Exit Function
+        End If
+        If mWb.ReadOnly Then
+            mWb.Close False
+            WarnOrRaise quiet, "The summary master is open elsewhere (read-only)." & vbCrLf & _
+                        "Close Suburb_Summary_Master.xlsx and run M6_LogGeminiSummary again.", _
+                        "Suburb summary log"
+            Exit Function
+        End If
+    Else
+        Set mWb = Application.Workbooks.Add
+        createdMaster = True
+    End If
+
+    ' the log sheet lives inside the master
     Dim logWs As Worksheet
     On Error Resume Next
-    Set logWs = wb.Worksheets("SUBURB SUMMARY LOG")
+    Set logWs = mWb.Worksheets("SUBURB SUMMARY LOG")
     On Error GoTo fail
     If logWs Is Nothing Then
-        Set logWs = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+        Set logWs = mWb.Worksheets.Add(After:=mWb.Worksheets(mWb.Worksheets.Count))
         logWs.Name = "SUBURB SUMMARY LOG"
         logWs.Range("A1:J1").Value = Array("Date", "Day", "Route Stop #", "Building Suburb", _
                                            "Region / Corridor", "Avg Driving Distance (km)", _
@@ -853,6 +879,7 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
 
     If appended = 0 Then
         TraceLog "summary log: nothing new to append"
+        If Not createdMaster Then mWb.Close False
         LogGeminiCore = False
         Exit Function
     End If
@@ -891,12 +918,30 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
     logWs.Range("A1").Select
     On Error GoTo fail
 
+    ' save the master (create the file on first use)
+    If createdMaster Then
+        On Error Resume Next
+        mWb.SaveAs masterPath, 51
+        If Err.Number <> 0 Then
+            On Error GoTo fail
+            WarnOrRaise quiet, "Could not save the summary master:" & vbCrLf & masterPath, "Suburb summary log"
+            mWb.Close False
+            LogGeminiCore = False
+            Exit Function
+        End If
+        On Error GoTo fail
+    Else
+        mWb.Save
+    End If
+    mWb.Close False
+
     TraceLog "summary log: appended " & appended & " rows, total " & logLast - 1
     LogGeminiCore = True
     If Not quiet Then
-        MsgBox "Appended " & appended & " rows to SUBURB SUMMARY LOG." & vbCrLf & _
+        MsgBox "Appended " & appended & " rows to Suburb_Summary_Master.xlsx." & vbCrLf & _
                "The log now has " & logLast - 1 & " rows, sorted by date." & vbCrLf & vbCrLf & _
-               "Insert > PivotTable on this sheet to pivot by date/suburb.", _
+               "Open Suburb_Summary_Master.xlsx any time, then Insert > PivotTable" & vbCrLf & _
+               "on its sheet to pivot across all days.", _
                vbInformation, "Suburb summary log"
     End If
     Exit Function
