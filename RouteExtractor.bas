@@ -1612,26 +1612,31 @@ End Function
 ' DOWNER_SOR_Codes folder next to the workbook.
 Private Function FindSorCatalogue(ByVal folderPath As String, ByVal area As String) As String
     FindSorCatalogue = ""
-    Dim base As String, f As String
-    base = folderPath & "\DOWNER_SOR_Codes"
-    TraceLog "FSC: checking " & base
-    ' OneDrive cloud URLs (https://d.docs.live.net/...) are not real
-    ' local folders - Dir fails on them with error 52. Use the local
-    ' mirrored folder instead.
-    If Left$(LCase$(folderPath), 4) = "http" Then
-        base = ""
-    Else
-        On Error Resume Next
-        If Len(Dir(base, vbDirectory)) = 0 Then base = ""
-        On Error GoTo 0
-    End If
-    If Len(base) = 0 Then
-        base = "C:\Users\ashok\OneDrive\NOblox\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
-        TraceLog "FSC: fallback to " & base
-    End If
-    f = Dir(base & "\Spotless - Schedule 08 - SoR Catalogue - Area " & area & "*.xlsx")
-    TraceLog "FSC: found " & f
-    If Len(f) > 0 Then FindSorCatalogue = base & "\" & f
+    Dim roots(1 To 6) As String
+    Dim rI As Long
+    Dim f As String
+    ' candidate locations, in order: next to the workbook, then common
+    ' spots on this machine (works for any user, not just Ashok)
+    roots(1) = folderPath & "\DOWNER_SOR_Codes"
+    roots(2) = Environ$("USERPROFILE") & "\OneDrive\NOblox\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
+    roots(3) = Environ$("USERPROFILE") & "\OneDrive\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
+    roots(4) = Environ$("USERPROFILE") & "\Documents\DOWNER_SOR_Codes"
+    roots(5) = Environ$("USERPROFILE") & "\Desktop\DOWNER_SOR_Codes"
+    roots(6) = Environ$("USERPROFILE") & "\DOWNER_SOR_Codes"
+    For rI = 1 To 6
+        If Len(roots(rI)) > 0 Then
+            TraceLog "FSC: checking " & roots(rI)
+            On Error Resume Next
+            f = Dir(roots(rI) & "\Spotless - Schedule 08 - SoR Catalogue - Area " & area & "*.xlsx")
+            On Error GoTo 0
+            If Len(f) > 0 Then
+                TraceLog "FSC: found " & f & " in " & roots(rI)
+                FindSorCatalogue = roots(rI) & "\" & f
+                Exit Function
+            End If
+        End If
+    Next rI
+    TraceLog "FSC: nothing found for area " & area
 End Function
 
 ' Splits a job description into useful search words (noise removed).
@@ -1983,7 +1988,7 @@ Private Sub TraceLog(ByVal msg As String)
     On Error Resume Next
     Dim f As Integer
     f = FreeFile
-    Open "C:\Users\ashok\AppData\Local\Temp\RouteExtractor_trace.log" For Append As #f
+    Open Environ$("TEMP") & "\RouteExtractor_trace.log" For Append As #f
     Print #f, Format$(Now, "hh:nn:ss") & " " & msg
     Close #f
     On Error GoTo 0

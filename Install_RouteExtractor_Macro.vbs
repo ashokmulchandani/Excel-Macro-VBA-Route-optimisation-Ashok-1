@@ -29,7 +29,7 @@ Sub Trace(m)
     On Error Resume Next
     Dim tf, tfo
     Set tfo = CreateObject("Scripting.FileSystemObject")
-    Set tf = tfo.OpenTextFile("C:\Users\ashok\AppData\Local\Temp\install_trace.log", 8, True)
+    Set tf = tfo.OpenTextFile(tfo.GetSpecialFolder(2) & "\install_trace.log", 8, True)
     tf.WriteLine Time & " " & m
     tf.Close
 End Sub
