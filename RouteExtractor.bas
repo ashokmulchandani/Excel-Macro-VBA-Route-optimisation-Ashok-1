@@ -1612,18 +1612,24 @@ End Function
 ' DOWNER_SOR_Codes folder next to the workbook.
 Private Function FindSorCatalogue(ByVal folderPath As String, ByVal area As String) As String
     FindSorCatalogue = ""
-    Dim roots(1 To 6) As String
+    Dim roots(1 To 10) As String
     Dim rI As Long
     Dim f As String
-    ' candidate locations, in order: next to the workbook, then common
-    ' spots on this machine (works for any user, not just Ashok)
+    ' candidate locations, in order: next to the workbook, the work
+    ' OneDrive layout (SOR files in Downer_Ashok_RAPM_COntact, daily
+    ' workbook in Ashok_Daily_Run_Downer_1), then common spots on
+    ' this machine (works for any user)
     roots(1) = folderPath & "\DOWNER_SOR_Codes"
-    roots(2) = Environ$("USERPROFILE") & "\OneDrive\NOblox\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
-    roots(3) = Environ$("USERPROFILE") & "\OneDrive\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
-    roots(4) = Environ$("USERPROFILE") & "\Documents\DOWNER_SOR_Codes"
-    roots(5) = Environ$("USERPROFILE") & "\Desktop\DOWNER_SOR_Codes"
-    roots(6) = Environ$("USERPROFILE") & "\DOWNER_SOR_Codes"
-    For rI = 1 To 6
+    roots(2) = folderPath & "\..\Downer_Ashok_RAPM_COntact"
+    roots(3) = Environ$("USERPROFILE") & "\OneDrive - Downer\Downer_Ashok_RAPM_COntact"
+    roots(4) = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1\DOWNER_SOR_Codes"
+    roots(5) = Environ$("USERPROFILE") & "\OneDrive - Downer\DOWNER_SOR_Codes"
+    roots(6) = Environ$("USERPROFILE") & "\OneDrive\NOblox\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
+    roots(7) = Environ$("USERPROFILE") & "\OneDrive\DOWNER_Excel_Macro_Project_1\DOWNER_SOR_Codes"
+    roots(8) = Environ$("USERPROFILE") & "\Documents\DOWNER_SOR_Codes"
+    roots(9) = Environ$("USERPROFILE") & "\Desktop\DOWNER_SOR_Codes"
+    roots(10) = Environ$("USERPROFILE") & "\DOWNER_SOR_Codes"
+    For rI = 1 To 10
         If Len(roots(rI)) > 0 Then
             TraceLog "FSC: checking " & roots(rI)
             On Error Resume Next
