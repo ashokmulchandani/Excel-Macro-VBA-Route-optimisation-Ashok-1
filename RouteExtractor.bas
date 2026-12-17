@@ -1643,9 +1643,10 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     On Error GoTo fail
     TraceLog "AGGRO: entry area=" & area
 
-    Dim aOrd As Long, aJob As Long
+    Dim aOrd As Long, aJob As Long, aSOR As Long
     aOrd = FindCol(ws, "Order Number")
     aJob = FindCol(ws, "Task Title / Work Description")
+    aSOR = FindCol(ws, "SOR Code")
     If aOrd = 0 Or aJob = 0 Then
         WarnOrRaise quiet, "This does not look like a route sheet (no 'Order Number' or" & vbCrLf & _
                     "'Task Title / Work Description' column).", "Aggressive SOR search"
@@ -1744,6 +1745,7 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     Dim aLow As Boolean
     Dim aFilled As Long
     Dim aRed As Long
+    Dim aSkipped As Long
     Dim aDbg As String
     aDbg = ""
     For aI2 = 2 To aRow
@@ -1781,9 +1783,20 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
                 Next aLi
                 If aBestSc > 0 Then Exit For
             Next aPass
-            ' aggressive: write the best guess whenever there is ANY keyword hit
+            ' aggressive: write the best guess whenever there is ANY
+            ' keyword hit - UNLESS the row already has a conservative
+            ' SOR Code, in which case this column stays empty
             If aBest > 0 And aBestSc > 0 Then
-                ws.Cells(aI2, aOut).Value = "'" & aCode(aBest)
+                If aSOR > 0 And Len(SafeStr(ws.Cells(aI2, aSOR).Value)) > 0 Then
+                    ws.Cells(aI2, aOut).Value = ""
+                    ws.Cells(aI2, aOut).Font.Color = RGB(0, 0, 0)
+                    ws.Cells(aI2, aOut).Interior.ColorIndex = 0
+                    On Error Resume Next
+                    ws.Cells(aI2, aOut).ClearComments
+                    On Error GoTo fail
+                    aSkipped = aSkipped + 1
+                Else
+                    ws.Cells(aI2, aOut).Value = "'" & aCode(aBest)
                 aLow = (aBestSc < 6) Or (aSecondSc > 0 And aSecondSc >= aBestSc - 2)
                 If aLow Then
                     ' low confidence -> RED so it stands out for review
@@ -1803,7 +1816,8 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
                     ws.Cells(aI2, aOut).AddComment aAlt
                     On Error GoTo fail
                 End If
-                aFilled = aFilled + 1
+                    aFilled = aFilled + 1
+                End If
             End If
         End If
         If aI2 Mod 20 = 0 Then
@@ -1811,7 +1825,7 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
         End If
         DoEvents
     Next aI2
-    TraceLog "AGGRO: filled=" & aFilled & " red=" & aRed
+    TraceLog "AGGRO: filled=" & aFilled & " skipped=" & aSkipped & " red=" & aRed
 
     With ws.Cells(1, aOut)
         .Font.Bold = True
@@ -1829,8 +1843,8 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     Application.Cursor = xlDefault
     If Not quiet Then
         MsgBox "Aggressive SOR search done: " & aFilled & " of " & aRow - 1 & " jobs filled." & vbCrLf & _
-               aRed & " low-confidence matches are shown in RED - please review those." & vbCrLf & _
-               "They land in the Aggressive SOR column - your SOR Code column is untouched.", _
+               aSkipped & " already had a SOR code and were left empty." & vbCrLf & _
+               aRed & " low-confidence matches are shown in RED - please review those.", _
                vbInformation, "Aggressive SOR search"
     End If
 
