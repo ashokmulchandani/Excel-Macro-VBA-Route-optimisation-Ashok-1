@@ -1248,11 +1248,21 @@ Private Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Optio
         WarnOrRaise quiet, "No data rows found.", "Aggressive SOR search"
         GoTo cleanup
     End If
-    Dim aOut As Long
+    Dim aOut As Long, aOut2 As Long, aOut3 As Long
     aOut = FindCol(ws, "Aggressive SOR")
     If aOut = 0 Then
         aOut = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
         ws.Cells(1, aOut).Value = "Aggressive SOR"
+    End If
+    aOut2 = FindCol(ws, "Aggressive Trade")
+    If aOut2 = 0 Then
+        aOut2 = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+        ws.Cells(1, aOut2).Value = "Aggressive Trade"
+    End If
+    aOut3 = FindCol(ws, "Aggressive Rate")
+    If aOut3 = 0 Then
+        aOut3 = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+        ws.Cells(1, aOut3).Value = "Aggressive Rate"
     End If
 
     ' match every row - aggressive: always take the best guess
@@ -1316,6 +1326,8 @@ Private Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Optio
             If aBest > 0 And aBestSc > 0 Then
                 If aSOR > 0 And Len(SafeStr(ws.Cells(aI2, aSOR).Value)) > 0 Then
                     ws.Cells(aI2, aOut).Value = ""
+                    ws.Cells(aI2, aOut2).Value = ""
+                    ws.Cells(aI2, aOut3).Value = ""
                     ws.Cells(aI2, aOut).Font.Color = RGB(0, 0, 0)
                     ws.Cells(aI2, aOut).Interior.ColorIndex = 0
                     On Error Resume Next
@@ -1324,6 +1336,11 @@ Private Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Optio
                     aSkipped = aSkipped + 1
                 Else
                     ws.Cells(aI2, aOut).Value = "'" & aCode(aBest)
+                    ws.Cells(aI2, aOut2).Value = aTrade(aBest)
+                    If Len(aPrice(aBest)) > 0 And IsNumeric(aPrice(aBest)) Then
+                        ws.Cells(aI2, aOut3).Value = CDbl(aPrice(aBest))
+                        ws.Cells(aI2, aOut3).NumberFormat = "$#,##0.00"
+                    End If
                 aLow = (aBestSc < 6) Or (aSecondSc > 0 And aSecondSc >= aBestSc - 2)
                 If aLow Then
                     ' low confidence -> RED so it stands out for review
@@ -1354,14 +1371,16 @@ Private Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Optio
     Next aI2
     TraceLog "AGGRO: filled=" & aFilled & " skipped=" & aSkipped & " red=" & aRed
 
-    With ws.Cells(1, aOut)
+    With ws.Range(ws.Cells(1, aOut), ws.Cells(1, aOut3))
         .Font.Bold = True
         .Font.Color = RGB(255, 255, 255)
         .Interior.Color = RGB(192, 0, 0)
         .HorizontalAlignment = xlCenter
     End With
     ws.Columns(aOut).ColumnWidth = 15
-    With ws.Range(ws.Cells(2, aOut), ws.Cells(aRow, aOut))
+    ws.Columns(aOut2).ColumnWidth = 13
+    ws.Columns(aOut3).ColumnWidth = 13
+    With ws.Range(ws.Cells(2, aOut), ws.Cells(aRow, aOut3))
         .Borders.LineStyle = xlContinuous
         .Borders.Weight = xlThin
     End With
