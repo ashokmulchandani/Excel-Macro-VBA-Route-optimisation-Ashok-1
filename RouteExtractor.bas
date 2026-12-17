@@ -1865,10 +1865,10 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
     If lastRow < 2 Then Exit Sub
 
     Dim cSms As Long
-    cSms = FindCol(ws, "SMS Message")
+    cSms = FindCol(ws, "WhatsApp Message")
     If cSms = 0 Then
         cSms = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
-        ws.Cells(1, cSms).Value = "SMS Message"
+        ws.Cells(1, cSms).Value = "WhatsApp Message"
         With ws.Cells(1, cSms)
             .Font.Bold = True
             .Font.Color = RGB(255, 255, 255)
@@ -1926,10 +1926,13 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
             phoneNum = ""
         End If
         If Len(phoneNum) >= 9 Then
-            ' iPhone needs the international format and the &body= separator
+            ' iPhone Excel refuses sms: links, so use a WhatsApp web link
+            ' (https-based - the phone opens it and pre-fills the message).
+            ' Normalise to international digits for wa.me.
             If Left$(phoneNum, 1) = "0" Then phoneNum = "+61" & Mid$(phoneNum, 2)
             If Left$(phoneNum, 1) <> "+" Then phoneNum = "+61" & phoneNum
-            smsLink = "sms:" & phoneNum & "&body=" & Application.WorksheetFunction.EncodeURL(shortMsg)
+            phoneNum = Replace(phoneNum, "+", "")
+            smsLink = "https://wa.me/" & phoneNum & "?text=" & Application.WorksheetFunction.EncodeURL(shortMsg)
             ' short display label (HYPERLINK friendly names cap at 255 chars)
             disp = Replace(Left$(msg, 100), """", "")
             ws.Cells(i, cSms).Formula = "=HYPERLINK(""" & smsLink & """,""" & disp & """)"
@@ -1940,9 +1943,10 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
     Next i
 
     If Not quiet Then
-        MsgBox "SMS messages are ready in the SMS Message column." & vbCrLf & vbCrLf & _
-               "Copy a message into your phone and send it to the tenant.", _
-               vbInformation, "SMS messages"
+        MsgBox "WhatsApp messages are ready in the WhatsApp Message column." & vbCrLf & vbCrLf & _
+               "Click a message to open WhatsApp with it pre-filled." & vbCrLf & _
+               "For a real SMS, copy the text into your Messages app.", _
+               vbInformation, "WhatsApp messages"
     End If
     Exit Sub
 
