@@ -1693,11 +1693,17 @@ Private Function FindSorCatalogue(ByVal folderPath As String, ByVal area As Stri
     roots(8) = Environ$("USERPROFILE") & "\Documents\DOWNER_SOR_Codes"
     roots(9) = Environ$("USERPROFILE") & "\Desktop\DOWNER_SOR_Codes"
     roots(10) = Environ$("USERPROFILE") & "\DOWNER_SOR_Codes"
+    Dim pat As String
+    If Len(area) = 1 Then
+        pat = "\Spotless - Schedule 08 - SoR Catalogue - Area 0" & area & "*.xlsx"
+    Else
+        pat = "\Spotless - Schedule 08 - SoR Catalogue - Area " & area & "*.xlsx"
+    End If
     For rI = 1 To 10
         If Len(roots(rI)) > 0 Then
             TraceLog "FSC: checking " & roots(rI)
             On Error Resume Next
-            f = Dir(roots(rI) & "\Spotless - Schedule 08 - SoR Catalogue - Area " & area & "*.xlsx")
+            f = Dir(roots(rI) & pat)
             On Error GoTo 0
             If Len(f) > 0 Then
                 TraceLog "FSC: found " & f & " in " & roots(rI)
