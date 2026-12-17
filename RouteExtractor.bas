@@ -1926,14 +1926,13 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
             phoneNum = ""
         End If
         If Len(phoneNum) >= 9 Then
-            ' iPhone Excel refuses sms: links, so use a WhatsApp web link
-            ' (https-based - the phone opens it and pre-fills the message).
-            ' Normalise to international digits for wa.me.
+            ' Normalise to international format.
             If Left$(phoneNum, 1) = "0" Then phoneNum = "+61" & Mid$(phoneNum, 2)
             If Left$(phoneNum, 1) <> "+" Then phoneNum = "+61" & phoneNum
-            phoneNum = Replace(phoneNum, "+", "")
-            smsLink = "https://wa.me/" & phoneNum & "?text=" & Application.WorksheetFunction.EncodeURL(shortMsg)
-            ' short display label (HYPERLINK friendly names cap at 255 chars)
+            ' WhatsApp link (works on both phones - https based)
+            Dim waNum As String
+            waNum = Replace(phoneNum, "+", "")
+            smsLink = "https://wa.me/" & waNum & "?text=" & Application.WorksheetFunction.EncodeURL(shortMsg)
             disp = Replace(Left$(msg, 100), """", "")
             ws.Cells(i, cSms).Formula = "=HYPERLINK(""" & smsLink & """,""" & disp & """)"
         Else
