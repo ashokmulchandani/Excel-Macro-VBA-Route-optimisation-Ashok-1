@@ -1531,7 +1531,39 @@ Public Sub DecodeSORCore(ByVal ws As Worksheet, ByVal area As String, Optional B
         End If
     Next dI
 
-    ' write the decoded column
+    ' decode the Aggressive SOR column first - its decode lands
+    ' right next to it
+    Dim dAgg As Long
+    dAgg = FindCol(ws, "Aggressive SOR")
+    Dim dAggCnt As Long
+    dAggCnt = 0
+    If dAgg > 0 Then
+        Dim dAggOut As Long
+        dAggOut = FindCol(ws, "Aggressive Decoded")
+        If dAggOut = 0 Then
+            dAggOut = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+            ws.Cells(1, dAggOut).Value = "Aggressive Decoded"
+            With ws.Cells(1, dAggOut)
+                .Font.Bold = True
+                .Font.Color = RGB(255, 255, 255)
+                .Interior.Color = RGB(31, 78, 121)
+                .HorizontalAlignment = xlCenter
+            End With
+            ws.Columns(dAggOut).ColumnWidth = 46
+        End If
+        Dim dAI As Long
+        For dAI = 2 To dRow
+            dCode = SafeStr(ws.Cells(dAI, dAgg).Value)
+            If Len(dCode) > 0 Then
+                If dict.Exists(dCode) Then
+                    ws.Cells(dAI, dAggOut).Value = dict.Item(dCode)
+                    dAggCnt = dAggCnt + 1
+                End If
+            End If
+        Next dAI
+    End If
+
+    ' decode the conservative SOR Code column
     Dim dOut As Long
     dOut = FindCol(ws, "Decoded SOR")
     If dOut = 0 Then
@@ -1557,12 +1589,12 @@ Public Sub DecodeSORCore(ByVal ws As Worksheet, ByVal area As String, Optional B
             End If
         End If
     Next dI2
-    TraceLog "DECODE: decoded " & dDecoded & " rows"
+    TraceLog "DECODE: decoded " & dDecoded & " SOR rows + " & dAggCnt & " aggressive rows"
 
     Application.StatusBar = False
     Application.Cursor = xlDefault
     If Not quiet Then
-        MsgBox "Decoded " & dDecoded & " SOR codes in the Decoded SOR column.", _
+        MsgBox "Decoded " & dDecoded & " SOR codes and " & dAggCnt & " aggressive codes.", _
                vbInformation, "Decode SOR"
     End If
     Exit Sub
@@ -1681,27 +1713,18 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
         aAll(aI) = aComp(aI) & aType(aI) & aSub(aI) & aAct(aI) & aDesc(aI)
     Next aI
 
-    ' reuse existing SOR columns if present, otherwise append new ones
+    ' own column next to the SOR block - never overwrites SOR Code
     Dim aRow As Long
     aRow = ws.Cells(ws.Rows.Count, aOrd).End(xlUp).Row
     If aRow < 2 Then
         WarnOrRaise quiet, "No data rows found.", "Aggressive SOR search"
         GoTo cleanup
     End If
-    Dim aOut As Long, aOut2 As Long, aOut3 As Long
-    aOut = FindCol(ws, "SOR Code")
+    Dim aOut As Long
+    aOut = FindCol(ws, "Aggressive SOR")
     If aOut = 0 Then
-        Dim aCol As Long
-        aCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
-        aOut = aCol + 1
-        aOut2 = aCol + 2
-        aOut3 = aCol + 3
-        ws.Cells(1, aOut).Value = "SOR Code"
-        ws.Cells(1, aOut2).Value = "Trade"
-        ws.Cells(1, aOut3).Value = "Rate (ex GST)"
-    Else
-        aOut2 = aOut + 1
-        aOut3 = aOut + 2
+        aOut = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+        ws.Cells(1, aOut).Value = "Aggressive SOR"
     End If
 
     ' match every row - aggressive: always take the best guess
@@ -1761,11 +1784,6 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
             ' aggressive: write the best guess whenever there is ANY keyword hit
             If aBest > 0 And aBestSc > 0 Then
                 ws.Cells(aI2, aOut).Value = "'" & aCode(aBest)
-                ws.Cells(aI2, aOut2).Value = aTrade(aBest)
-                If Len(aPrice(aBest)) > 0 And IsNumeric(aPrice(aBest)) Then
-                    ws.Cells(aI2, aOut3).Value = CDbl(aPrice(aBest))
-                    ws.Cells(aI2, aOut3).NumberFormat = "$#,##0.00"
-                End If
                 aLow = (aBestSc < 6) Or (aSecondSc > 0 And aSecondSc >= aBestSc - 2)
                 If aLow Then
                     ' low confidence -> RED so it stands out for review
@@ -1795,16 +1813,14 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     Next aI2
     TraceLog "AGGRO: filled=" & aFilled & " red=" & aRed
 
-    With ws.Range(ws.Cells(1, aOut), ws.Cells(1, aOut3))
+    With ws.Cells(1, aOut)
         .Font.Bold = True
         .Font.Color = RGB(255, 255, 255)
         .Interior.Color = RGB(192, 0, 0)
         .HorizontalAlignment = xlCenter
     End With
     ws.Columns(aOut).ColumnWidth = 15
-    ws.Columns(aOut2).ColumnWidth = 12
-    ws.Columns(aOut3).ColumnWidth = 13
-    With ws.Range(ws.Cells(2, aOut), ws.Cells(aRow, aOut3))
+    With ws.Range(ws.Cells(2, aOut), ws.Cells(aRow, aOut))
         .Borders.LineStyle = xlContinuous
         .Borders.Weight = xlThin
     End With
@@ -1814,7 +1830,7 @@ Public Sub AggressiveSORCore(ByVal ws As Worksheet, ByVal area As String, Option
     If Not quiet Then
         MsgBox "Aggressive SOR search done: " & aFilled & " of " & aRow - 1 & " jobs filled." & vbCrLf & _
                aRed & " low-confidence matches are shown in RED - please review those." & vbCrLf & _
-               "Hover any SOR Code for the alternatives.", _
+               "They land in the Aggressive SOR column - your SOR Code column is untouched.", _
                vbInformation, "Aggressive SOR search"
     End If
 
