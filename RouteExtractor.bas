@@ -1864,8 +1864,9 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
     lastRow = ws.Cells(ws.Rows.Count, cJob).End(xlUp).Row
     If lastRow < 2 Then Exit Sub
 
-    Dim cSms As Long
+    Dim cSms As Long, cSmsTxt As Long
     cSms = FindCol(ws, "WhatsApp Message")
+    cSmsTxt = FindCol(ws, "SMS Text")
     If cSms = 0 Then
         cSms = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
         ws.Cells(1, cSms).Value = "WhatsApp Message"
@@ -1876,6 +1877,17 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
             .HorizontalAlignment = xlCenter
         End With
         ws.Columns(cSms).ColumnWidth = 60
+    End If
+    If cSmsTxt = 0 Then
+        cSmsTxt = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column + 1
+        ws.Cells(1, cSmsTxt).Value = "SMS Text"
+        With ws.Cells(1, cSmsTxt)
+            .Font.Bold = True
+            .Font.Color = RGB(255, 255, 255)
+            .Interior.Color = RGB(31, 78, 121)
+            .HorizontalAlignment = xlCenter
+        End With
+        ws.Columns(cSmsTxt).ColumnWidth = 60
     End If
 
     Dim i As Long
@@ -1939,6 +1951,9 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
             ws.Cells(i, cSms).Value = msg
         End If
         ws.Cells(i, cSms).WrapText = True
+        ' plain copyable SMS text (not clickable - for the Messages app)
+        ws.Cells(i, cSmsTxt).Value = msg
+        ws.Cells(i, cSmsTxt).WrapText = True
     Next i
 
     If Not quiet Then
