@@ -1471,18 +1471,18 @@ Private Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean 
         End If
         issue = ShortIssue(SafeStr(ws.Cells(i, cJob).Value))
         If Len(firstN) > 0 Then
-            msg = "Hi " & firstN & ", I am Contractor from Housing. Just want to check if your " & _
+            msg = "Hi " & firstN & ", I am contractor from Housing. Just wanted to check if your " & _
                   issue & " is fixed. Please feel free to call me or I can call you again. " & _
                   "Thanks and regards, Ashok"
-            ' compact version for the click-to-send link (sms: link bodies
-            ' are limited to ~255 chars - the full text stays in the cell)
-            shortMsg = "Hi " & firstN & ", is your " & ShortIssue(SafeStr(ws.Cells(i, cJob).Value), 45) & _
+            ' compact version for the click-to-send link (link bodies are
+            ' limited to ~255 chars)
+            shortMsg = "Hi " & firstN & ", is your " & issue & _
                        " fixed? Please call me or I can call you again. Thanks and regards, Ashok"
         Else
-            msg = "Hi, I am Contractor from Housing. Just want to check if your " & _
+            msg = "Hi, I am contractor from Housing. Just wanted to check if your " & _
                   issue & " is fixed. Please feel free to call me or I can call you again. " & _
                   "Thanks and regards, Ashok"
-            shortMsg = "Hi, is your " & ShortIssue(SafeStr(ws.Cells(i, cJob).Value), 45) & _
+            shortMsg = "Hi, is your " & issue & _
                        " fixed? Please call me or I can call you again. Thanks and regards, Ashok"
         End If
         ' click-to-send: sms: link with the tenant's phone and the
@@ -1530,10 +1530,9 @@ fail:
     End If
 End Sub
 
-' Short readable issue from the job description: phones and common
-' lead-in noise stripped, capped at maxLen characters at a word
-' boundary, lowercased for the middle of the sentence.
-Private Function ShortIssue(ByVal t As String, Optional ByVal maxLen As Long = 100) As String
+Private Function ShortIssue(ByVal t As String, Optional ByVal maxLen As Long = 60) As String
+    ' Pulls out the MAIN ISSUE as a short noun phrase, e.g.
+    ' "back sliding door lock" from a long job description.
     Dim re As Object
     Set re = CreateObject("VBScript.RegExp")
     re.IgnoreCase = False
@@ -1544,27 +1543,67 @@ Private Function ShortIssue(ByVal t As String, Optional ByVal maxLen As Long = 1
     ' drop common lead-in noise
     re.Pattern = "^\s*([Mm]y[Hh]ousing\s+[Rr]epairs?\s+[Rr]equest[\.\:\- ]*|[Rr][Ee][Cc][Aa][Ll][Ll]\s+[Ww][Oo]-?\S+[:\- ]*|[Tt]enant\s*'?s?\s+(?:[Cc]alled|[Rr]eports?|[Rr]eported|[Aa]dvis(?:es|ed)|[Hh]as\s+[Rr]eported)\s+(?:to\s+)?(?:advise|report|advised|reported)?\s*(?:that\s+)?|[Tt][Nn][Tt]\s*-?\s*(?:[Cc]alled|[Rr]eport(?:s|ed)|[Aa]dvis(?:es|ed))?\s*)"
     t = re.Replace(t, "")
-    Dim s As String
-    s = Trim$(t)
-    If Len(s) > maxLen Then
-        s = Left$(s, maxLen)
-        Dim p As Long, q As Long
-        p = 0
-        For q = Len(s) To 1 Step -1
-            If Mid$(s, q, 1) = " " Then
-                p = q
-                Exit For
-            End If
-        Next q
-        If p > 30 Then s = Left$(s, p - 1)
+
+    Dim items As String
+    items = " door lock locks tap taps faucet toilet cistern window windows roof fence fencing gate gutter gutters sink basin shower bath tub drain drainage heater hws oven stove cooktop light lights switch switches powerpoint outlet outlets tile tiles mould mold floor flooring wall walls ceiling garage driveway pavement path footpath letterbox clothesline exhaust fan vent aircon unit meter pipe pipes plumbing deck verandah balcony steps stairs ramp railing handrail paint plaster glass screen screens blind blinds curtain curtains mixer spout seal seals grout hotwater system leak leaks leaking broken damaged blocked dripping running overflowing loose jammed cracked corroded rusted faulty worn sagging mouldy hole holes "
+    Dim mods As String
+    mods = " back front rear sliding hinged security screen fly main external internal ensuite bathroom kitchen laundry bedroom lounge living dining entry hot cold rain storm water power light wall floor roof ceiling glass shower door garage window "
+
+    Dim words() As String
+    words = Split(LCase$(Trim$(t)), " ")
+    Dim wCount As Long
+    wCount = UBound(words) + 1
+    Dim found As Long
+    found = -1
+    Dim wi As Long
+    For wi = 0 To UBound(words)
+        If InStr(1, items, " " & words(wi) & " ", vbTextCompare) > 0 Then
+            found = wi
+            Exit For
+        End If
+    Next wi
+    If found < 0 Then
+        ' no known item - fall back to the first few words
+        Dim fb As String
+        fb = ""
+        For wi = 0 To Application.WorksheetFunction.Min(4, UBound(words))
+            fb = fb & words(wi) & " "
+        Next wi
+        ShortIssue = Trim$(fb)
+        Exit Function
     End If
-    If Len(s) > 0 Then s = LCase$(Left$(s, 1)) & Mid$(s, 2)
+
+    ' walk back over up to 3 modifier words
+    Dim back As Long
+    back = found
+    Do While back > 0 And found - back < 3
+        If InStr(1, mods, " " & words(back - 1) & " ", vbTextCompare) > 0 Then
+            back = back - 1
+        Else
+            Exit Do
+        End If
+    Loop
+    ' include up to 2 following words that are also items (e.g. "door lock")
+    Dim fwd As Long
+    fwd = found
+    Do While fwd < UBound(words) And fwd - found < 2
+        If InStr(1, items, " " & words(fwd + 1) & " ", vbTextCompare) > 0 Then
+            fwd = fwd + 1
+        Else
+            Exit Do
+        End If
+    Loop
+
+    Dim j As Long, s As String
+    s = ""
+    For j = back To fwd
+        s = s & words(j) & " "
+    Next j
     s = Trim$(s)
-    If Len(s) > 0 Then
-        If Right$(s, 1) = "." Or Right$(s, 1) = "," Then s = Left$(s, Len(s) - 1)
-    End If
-    ShortIssue = Trim$(s)
+    If Len(s) > maxLen Then s = Left$(s, maxLen)
+    ShortIssue = s
 End Function
+
 
 ' Diagnostic wrapper: runs AddSORCore and traps ANY error inside VBA
 ' so no dialog can appear when driven from automation/tests.
