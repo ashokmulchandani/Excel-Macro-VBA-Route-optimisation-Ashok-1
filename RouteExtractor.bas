@@ -1818,6 +1818,21 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
     Set fso = CreateObject("Scripting.FileSystemObject")
     Dim masterPath As String
     masterPath = ws.Parent.Path & "\Route_Master.xlsx"
+    If Not fso.FileExists(masterPath) Then
+        ' fixed machine-level home so every folder shares ONE master
+        Dim altA As String, altB As String
+        altA = Environ$("OneDrive") & "\DOWNER_Excel_Macro_Project_1\Route_Master.xlsx"
+        altB = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1\Route_Master.xlsx"
+        If fso.FileExists(altA) Then
+            masterPath = altA
+        ElseIf fso.FileExists(altB) Then
+            masterPath = altB
+        ElseIf fso.FolderExists(fso.GetParentFolderName(altA)) Then
+            masterPath = altA
+        ElseIf fso.FolderExists(fso.GetParentFolderName(altB)) Then
+            masterPath = altB
+        End If
+    End If
     TraceLog "route master file: " & masterPath
     Dim mWb As Workbook
     Dim created As Boolean
