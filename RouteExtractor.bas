@@ -59,7 +59,13 @@ Public Sub M1_ExtractRouteSheet()
                             "No  = all statuses", _
                             vbYesNo + vbQuestion, "Route extractor") = vbYes)
 
-    If ExtractRouteCore(wb, sheetName, region, completedOnly) Then
+    Dim unassignedOnly As Boolean
+    unassignedOnly = (MsgBox("Only UNASSIGNED jobs (Supervisor Name = NA)?" & vbCrLf & _
+                             "Yes = your pool only" & vbCrLf & _
+                             "No  = include jobs already taken by other supervisors", _
+                             vbYesNo + vbQuestion, "Route extractor") = vbYes)
+
+    If ExtractRouteCore(wb, sheetName, region, completedOnly, False, "", False, unassignedOnly) Then
         If MsgBox("Sheet """ & sheetName & """ is ready." & vbCrLf & vbCrLf & _
                   "Next: run the jobs through Gemini, then paste the sorted" & vbCrLf & _
                   "list back over A1:L on this sheet (Paste > Values)." & vbCrLf & vbCrLf & _
@@ -74,7 +80,8 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
                               ByVal region As String, ByVal completedOnly As Boolean, _
                               Optional ByVal quiet As Boolean = False, _
                               Optional ByVal startAddr As String = "", _
-                              Optional ByVal chainMode As Boolean = False) As Boolean
+                              Optional ByVal chainMode As Boolean = False, _
+                              Optional ByVal unassignedOnly As Boolean = False) As Boolean
     On Error GoTo fail
     TraceLog "ExtractRouteCore start: sheet=" & sheetName & " region=" & region & " completedOnly=" & completedOnly & " start=" & startAddr
     Application.ScreenUpdating = False
@@ -95,6 +102,8 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     cTitle = FindCol(wsSrc, "Task Title")
     cRegion = FindCol(wsSrc, "Region")
     cResp = FindCol(wsSrc, "Response Type")
+    Dim cSup As Long
+    cSup = FindCol(wsSrc, "Supervisor Name")
     If cOrder = 0 Or cAddr = 0 Or cSuburb = 0 Or cTitle = 0 Then
         WarnOrRaise quiet, "Required columns not found in row 1 of """ & wsSrc.Name & """:" & vbCrLf & _
                    "Order_Number / Address / Building Suburb / Task Title", "Route extractor"
@@ -128,7 +137,9 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
             st = SafeStr(data(i, cStatus))
             If StrComp(region, "ALL", vbTextCompare) = 0 Or InStr(1, reg, region, vbTextCompare) > 0 Then
                 If Not completedOnly Or StrComp(st, "Completed", vbTextCompare) = 0 Then
-                    n = n + 1
+                    If Not unassignedOnly Or cSup = 0 Or Len(SafeStr(data(i, cSup))) = 0 Or StrComp(SafeStr(data(i, cSup)), "NA", vbTextCompare) = 0 Then
+                        n = n + 1
+                    End If
                 End If
             End If
         End If
@@ -154,7 +165,8 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
             reg = SafeStr(data(i, cRegion))
             st = SafeStr(data(i, cStatus))
             If (StrComp(region, "ALL", vbTextCompare) = 0 Or InStr(1, reg, region, vbTextCompare) > 0) And _
-               (Not completedOnly Or StrComp(st, "Completed", vbTextCompare) = 0) Then
+               (Not completedOnly Or StrComp(st, "Completed", vbTextCompare) = 0) And _
+               (Not unassignedOnly Or cSup = 0 Or Len(SafeStr(data(i, cSup))) = 0 Or StrComp(SafeStr(data(i, cSup)), "NA", vbTextCompare) = 0) Then
                 r = r + 1
                 addrS = SafeStr(data(i, cAddr))
                 titleS = SafeStr(data(i, cTitle))
