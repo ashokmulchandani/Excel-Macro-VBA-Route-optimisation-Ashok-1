@@ -1926,7 +1926,10 @@ Public Sub BuildSMSCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean =
             phoneNum = ""
         End If
         If Len(phoneNum) >= 9 Then
-            smsLink = "sms:" & phoneNum & "?body=" & Application.WorksheetFunction.EncodeURL(shortMsg)
+            ' iPhone needs the international format and the &body= separator
+            If Left$(phoneNum, 1) = "0" Then phoneNum = "+61" & Mid$(phoneNum, 2)
+            If Left$(phoneNum, 1) <> "+" Then phoneNum = "+61" & phoneNum
+            smsLink = "sms:" & phoneNum & "&body=" & Application.WorksheetFunction.EncodeURL(shortMsg)
             ' short display label (HYPERLINK friendly names cap at 255 chars)
             disp = Replace(Left$(msg, 100), """", "")
             ws.Cells(i, cSms).Formula = "=HYPERLINK(""" & smsLink & """,""" & disp & """)"
