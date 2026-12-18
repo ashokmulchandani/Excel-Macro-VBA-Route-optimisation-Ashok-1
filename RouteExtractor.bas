@@ -1914,96 +1914,54 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
         Application.DisplayAlerts = True
     End If
 
-    ' the ROUTE LOG sheet lives inside the master
+    ' one worksheet per date inside the master
+    Dim sheetName As String
+    sheetName = Replace(d, "/", "-")
+    If IsDate(d) Then sheetName = Format$(CDate(d), "dd-mm-yyyy")
     Dim logWs As Worksheet
     On Error Resume Next
-    Set logWs = mWb.Worksheets("ROUTE LOG")
+    Set logWs = mWb.Worksheets(sheetName)
     On Error GoTo fail
     If logWs Is Nothing Then
         Set logWs = mWb.Worksheets.Add(After:=mWb.Worksheets(mWb.Worksheets.Count))
-        logWs.Name = "ROUTE LOG"
+        logWs.Name = sheetName
     End If
 
-    ' header row: Date + the source headers (rewrite if they changed)
+    ' rewrite the sheet: headers + rows (re-export replaces the sheet)
+    logWs.Cells.Clear
     Dim h As Long
-    Dim hdrSame As Boolean
-    hdrSame = True
     For h = 1 To lastCol
-        If StrComp(SafeStr(logWs.Cells(1, h + 1).Value), SafeStr(ws.Cells(1, h).Value), vbTextCompare) <> 0 Then
-            hdrSame = False
-            Exit For
-        End If
+        logWs.Cells(1, h).Value = ws.Cells(1, h).Value
     Next h
-    If Not hdrSame Then
-        logWs.Cells(1, 1).Value = "Date"
-        For h = 1 To lastCol
-            logWs.Cells(1, h + 1).Value = ws.Cells(1, h).Value
-        Next h
-        With logWs.Range(logWs.Cells(1, 1), logWs.Cells(1, lastCol + 1))
-            .Font.Bold = True
-            .Font.Color = RGB(255, 255, 255)
-            .Interior.Color = RGB(31, 78, 121)
-            .HorizontalAlignment = xlCenter
-        End With
-    End If
+    With logWs.Range(logWs.Cells(1, 1), logWs.Cells(1, lastCol))
+        .Font.Bold = True
+        .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(31, 78, 121)
+        .HorizontalAlignment = xlCenter
+    End With
 
-    ' re-export replaces: drop this date's old rows first
-    Dim logLast As Long
-    logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
-    Dim dSerial As Double
-    On Error Resume Next
-    dSerial = CDbl(CDate(d))
-    On Error GoTo fail
-    Dim rr As Long
-    For rr = logLast To 2 Step -1
-        If IsNumeric(logWs.Cells(rr, 1).Value2) Then
-            If CDbl(logWs.Cells(rr, 1).Value2) = dSerial Then
-                logWs.Rows(rr).Delete
-            End If
-        End If
-    Next rr
-    logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
-
-    ' append today's rows as plain values (links stay behind)
-    Dim r As Long, c As Long
-    Dim dtVal As Variant
-    dtVal = d
-    On Error Resume Next
-    dtVal = CDate(d)
-    On Error GoTo fail
+    ' append rows as plain values (text cells keep their zeros)
     Dim srcV As Variant
+    Dim r As Long, c As Long
     For r = 2 To lastRow
-        logLast = logLast + 1
-        logWs.Cells(logLast, 1).Value = dtVal
         For c = 1 To lastCol
             srcV = ws.Cells(r, c).Value
             If VarType(srcV) = vbString Then
-                logWs.Cells(logLast, c + 1).Value = "'" & srcV
+                logWs.Cells(r, c).Value = "'" & srcV
             Else
-                logWs.Cells(logLast, c + 1).Value = srcV
+                logWs.Cells(r, c).Value = srcV
             End If
         Next c
     Next r
 
-    ' sort by date then Rank
-    With logWs.Sort
-        .SortFields.Clear
-        .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SortFields.Add2 Key:=logWs.Range("B2:B" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SetRange logWs.Range(logWs.Cells(1, 1), logWs.Cells(logLast, lastCol + 1))
-        .Header = xlYes
-        .MatchCase = False
-        .Orientation = xlTopToBottom
-        .Apply
-    End With
-
-    ' formatting
-    logWs.Range("A2:A" & logLast).NumberFormat = "dd/mm/yyyy"
-    With logWs.Range(logWs.Cells(1, 1), logWs.Cells(logLast, lastCol + 1))
+    ' formatting: same column widths as the route sheet
+    For c = 1 To lastCol
+        logWs.Columns(c).ColumnWidth = ws.Columns(c).ColumnWidth
+    Next c
+    With logWs.Range(logWs.Cells(1, 1), logWs.Cells(lastRow, lastCol))
         .Borders.LineStyle = xlContinuous
         .Borders.Weight = xlThin
     End With
-    logWs.Columns("A").ColumnWidth = 12
     logWs.Range("A1").AutoFilter
     On Error Resume Next
     logWs.Range("A1").Select
@@ -2024,13 +1982,14 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
     End If
     mWb.Close False
 
-    TraceLog "route master: exported " & lastRow - 1 & " rows for " & d & ", log total " & logLast - 1
+    TraceLog "route master: exported " & lastRow - 1 & " rows for " & d & " into sheet " & sheetName
     If Not quiet Then
-        MsgBox "Exported " & lastRow - 1 & " rows for " & d & " to Route_Master.xlsx." & vbCrLf & _
-               "The ROUTE LOG sheet now has " & logLast - 1 & " rows across all days." & vbCrLf & vbCrLf & _
-               "Open Route_Master.xlsx any time for reporting.", _
+        MsgBox "Exported " & lastRow - 1 & " rows for " & d & "." & vbCrLf & _
+               "Sheet """ & sheetName & """ in the master has been updated." & vbCrLf & vbCrLf & _
+               "Each date gets its own worksheet in the master file.", _
                vbInformation, "Route master"
     End If
+
     Exit Sub
 
 fail:
