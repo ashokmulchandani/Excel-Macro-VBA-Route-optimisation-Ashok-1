@@ -1864,6 +1864,12 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
     Else
         Set mWb = Application.Workbooks.Add
         created = True
+        ' remove the default empty sheet so the master only has ROUTE LOG
+        Application.DisplayAlerts = False
+        On Error Resume Next
+        mWb.Worksheets(1).Delete
+        On Error GoTo fail
+        Application.DisplayAlerts = True
     End If
 
     ' the ROUTE LOG sheet lives inside the master
