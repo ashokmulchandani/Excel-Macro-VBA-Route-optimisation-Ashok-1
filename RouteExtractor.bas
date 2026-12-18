@@ -1805,20 +1805,33 @@ Public Sub M9_ExportRouteToMaster()
     d = Trim$(d)
     If Len(d) = 0 Then d = Format(Date, "dd/mm/yyyy")
 
-    Dim useNew As Boolean
-    useNew = (MsgBox("Append to the EXISTING master (Route_Master.xlsx)?" & vbCrLf & _
-                     "Yes = existing master" & vbCrLf & _
-                     "No  = create a NEW master file", _
-                     vbYesNo + vbQuestion, "Route master") = vbNo)
+    Dim useExisting As Boolean
+    useExisting = (MsgBox("Append to an EXISTING master file?" & vbCrLf & _
+                          "Yes = pick the master file" & vbCrLf & _
+                          "No  = create a NEW master file", _
+                          vbYesNo + vbQuestion, "Route master") = vbYes)
     Dim mf As String
     mf = ""
-    If useNew Then
-        mf = InputBox("Name for the new master file:", "Route master", "Route_Master_2.xlsx")
-        If StrPtr(mf) = 0 Then Exit Sub
-        mf = Trim$(mf)
-        If Len(mf) = 0 Then Exit Sub
-        If LCase$(Right$(mf, 5)) <> ".xlsx" Then mf = mf & ".xlsx"
+    If useExisting Then
+        ' file picker for the existing master (start in the master folder)
+        Dim fName As Variant
+        Dim startDir As String
+        On Error Resume Next
+        startDir = Environ$("OneDrive") & "\DOWNER_Excel_Macro_Project_1"
+        If Dir(startDir, vbDirectory) = "" Then startDir = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1"
+        If Dir(startDir, vbDirectory) = "" Then startDir = ws.Parent.Path
+        ChDir startDir
+        On Error GoTo 0
+        fName = Application.GetOpenFilename("Excel files (*.xlsx), *.xlsx", , "Pick the master file")
+        If VarType(fName) = vbBoolean Then Exit Sub   ' cancelled
+        ExportRouteToMasterCore ws, d, False, CStr(fName)
+        Exit Sub
     End If
+    mf = InputBox("Name for the new master file:", "Route master", "Route_Master_2.xlsx")
+    If StrPtr(mf) = 0 Then Exit Sub
+    mf = Trim$(mf)
+    If Len(mf) = 0 Then Exit Sub
+    If LCase$(Right$(mf, 5)) <> ".xlsx" Then mf = mf & ".xlsx"
 
     ExportRouteToMasterCore ws, d, False, mf
 End Sub
@@ -1848,12 +1861,17 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
     altB = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1\Route_Master.xlsx"
     Dim masterPath As String
     If Len(masterFile) > 0 Then
-        ' explicit new master name -> the machine-level master folder
-        Dim mFolder As String
-        mFolder = fso.GetParentFolderName(altA)
-        If Not fso.FolderExists(mFolder) Then mFolder = fso.GetParentFolderName(altB)
-        If Not fso.FolderExists(mFolder) Then mFolder = ws.Parent.Path
-        masterPath = mFolder & "\" & masterFile
+        If InStr(masterFile, "\") > 0 Then
+            ' full path from the file picker
+            masterPath = masterFile
+        Else
+            ' new master name -> the machine-level master folder
+            Dim mFolder As String
+            mFolder = fso.GetParentFolderName(altA)
+            If Not fso.FolderExists(mFolder) Then mFolder = fso.GetParentFolderName(altB)
+            If Not fso.FolderExists(mFolder) Then mFolder = ws.Parent.Path
+            masterPath = mFolder & "\" & masterFile
+        End If
     Else
         masterPath = ws.Parent.Path & "\Route_Master.xlsx"
         If Not fso.FileExists(masterPath) Then
