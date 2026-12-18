@@ -1805,10 +1805,25 @@ Public Sub M9_ExportRouteToMaster()
     d = Trim$(d)
     If Len(d) = 0 Then d = Format(Date, "dd/mm/yyyy")
 
-    ExportRouteToMasterCore ws, d, False
+    Dim useNew As Boolean
+    useNew = (MsgBox("Append to the EXISTING master (Route_Master.xlsx)?" & vbCrLf & _
+                     "Yes = existing master" & vbCrLf & _
+                     "No  = create a NEW master file", _
+                     vbYesNo + vbQuestion, "Route master") = vbNo)
+    Dim mf As String
+    mf = ""
+    If useNew Then
+        mf = InputBox("Name for the new master file:", "Route master", "Route_Master_2.xlsx")
+        If StrPtr(mf) = 0 Then Exit Sub
+        mf = Trim$(mf)
+        If Len(mf) = 0 Then Exit Sub
+        If LCase$(Right$(mf, 5)) <> ".xlsx" Then mf = mf & ".xlsx"
+    End If
+
+    ExportRouteToMasterCore ws, d, False, mf
 End Sub
 
-Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Optional ByVal quiet As Boolean = False)
+Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Optional ByVal quiet As Boolean = False, Optional ByVal masterFile As String = "")
     On Error GoTo fail
     TraceLog "ROUTE MASTER: entry date=" & d
 
@@ -1828,21 +1843,30 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
 
     Dim fso As Object
     Set fso = CreateObject("Scripting.FileSystemObject")
+    Dim altA As String, altB As String
+    altA = Environ$("OneDrive") & "\DOWNER_Excel_Macro_Project_1\Route_Master.xlsx"
+    altB = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1\Route_Master.xlsx"
     Dim masterPath As String
-    masterPath = ws.Parent.Path & "\Route_Master.xlsx"
-    If Not fso.FileExists(masterPath) Then
-        ' fixed machine-level home so every folder shares ONE master
-        Dim altA As String, altB As String
-        altA = Environ$("OneDrive") & "\DOWNER_Excel_Macro_Project_1\Route_Master.xlsx"
-        altB = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1\Route_Master.xlsx"
-        If fso.FileExists(altA) Then
-            masterPath = altA
-        ElseIf fso.FileExists(altB) Then
-            masterPath = altB
-        ElseIf fso.FolderExists(fso.GetParentFolderName(altA)) Then
-            masterPath = altA
-        ElseIf fso.FolderExists(fso.GetParentFolderName(altB)) Then
-            masterPath = altB
+    If Len(masterFile) > 0 Then
+        ' explicit new master name -> the machine-level master folder
+        Dim mFolder As String
+        mFolder = fso.GetParentFolderName(altA)
+        If Not fso.FolderExists(mFolder) Then mFolder = fso.GetParentFolderName(altB)
+        If Not fso.FolderExists(mFolder) Then mFolder = ws.Parent.Path
+        masterPath = mFolder & "\" & masterFile
+    Else
+        masterPath = ws.Parent.Path & "\Route_Master.xlsx"
+        If Not fso.FileExists(masterPath) Then
+            ' fixed machine-level home so every folder shares ONE master
+            If fso.FileExists(altA) Then
+                masterPath = altA
+            ElseIf fso.FileExists(altB) Then
+                masterPath = altB
+            ElseIf fso.FolderExists(fso.GetParentFolderName(altA)) Then
+                masterPath = altA
+            ElseIf fso.FolderExists(fso.GetParentFolderName(altB)) Then
+                masterPath = altB
+            End If
         End If
     End If
     TraceLog "route master file: " & masterPath
