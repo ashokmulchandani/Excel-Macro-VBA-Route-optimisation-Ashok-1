@@ -1927,41 +1927,13 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
         logWs.Name = sheetName
     End If
 
-    ' rewrite the sheet: headers + rows (re-export replaces the sheet)
+    ' rewrite the sheet with an exact copy - values, formulas,
+    ' hyperlinks and ALL formatting look identical to the source
     logWs.Cells.Clear
-    Dim h As Long
-    For h = 1 To lastCol
-        logWs.Cells(1, h).Value = ws.Cells(1, h).Value
-    Next h
-    With logWs.Range(logWs.Cells(1, 1), logWs.Cells(1, lastCol))
-        .Font.Bold = True
-        .Font.Color = RGB(255, 255, 255)
-        .Interior.Color = RGB(31, 78, 121)
-        .HorizontalAlignment = xlCenter
-    End With
-
-    ' append rows as plain values (text cells keep their zeros)
-    Dim srcV As Variant
-    Dim r As Long, c As Long
-    For r = 2 To lastRow
-        For c = 1 To lastCol
-            srcV = ws.Cells(r, c).Value
-            If VarType(srcV) = vbString Then
-                logWs.Cells(r, c).Value = "'" & srcV
-            Else
-                logWs.Cells(r, c).Value = srcV
-            End If
-        Next c
-    Next r
-
-    ' formatting: same column widths as the route sheet
-    For c = 1 To lastCol
-        logWs.Columns(c).ColumnWidth = ws.Columns(c).ColumnWidth
-    Next c
-    With logWs.Range(logWs.Cells(1, 1), logWs.Cells(lastRow, lastCol))
-        .Borders.LineStyle = xlContinuous
-        .Borders.Weight = xlThin
-    End With
+    ws.Range(ws.Cells(1, 1), ws.Cells(lastRow, lastCol)).Copy
+    logWs.Range("A1").PasteSpecial xlPasteAll
+    logWs.Range("A1").PasteSpecial xlPasteColumnWidths
+    Application.CutCopyMode = False
     logWs.Range("A1").AutoFilter
     On Error Resume Next
     logWs.Range("A1").Select
