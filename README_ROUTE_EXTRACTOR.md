@@ -1,54 +1,72 @@
-# Route Extractor Macros - DOWNER Inspections (v4)
+# Route Extractor Macros - DOWNER Inspections
 
 Builds the daily route sheet from the `DATA - don't touch` sheet, adds the
-SOR codes, and keeps a daily suburb-summary log for pivoting.
+SOR codes, keeps daily masters for reporting, and prepares WhatsApp/SMS
+messages.
 
-## The 3 macros (all in PERSONAL.XLSB, available in every workbook)
+## The macros (M1-M9, in the order of a normal day)
 
 | # | Macro | What it does |
 |---|---|---|
-| 1 | `ExtractRouteSheet` | Builds the route sheet (prompts: sheet name, region, completed-only). Columns A-L **match the Gemini export 1:1** so the sorted Gemini list pastes straight in. ~1 second. |
-| 2 | `SortByDistance` | Run after pasting Gemini. Sorts all rows by Est. Driving Distance (km), closest first, renumbers Rank; rows with no distance sink to the bottom. |
-| 3 | `AddSORDetails` | Run on the route sheet. Adds SOR Code / Trade / Rate / ? columns by keyword-matching each job against the SoR catalogue (prompts for contract area, default 12). ~5 seconds. |
-| 4 | `LogGeminiSummary` | Appends the Gemini file's Suburb_Summary into the cumulative `SUBURB SUMMARY LOG` sheet (sorted by date, pivot-ready, skips rows already logged). |
-| - | `PrepAuditSheet` | Audit-list prep (what Miguel's old recorded macros did): inserts NOTES/SORT, sorts, highlights duplicates, borders, autofilter. |
+| 1 | `M1_ExtractRouteSheet` | Builds the route sheet (prompts: sheet name, region, completed-only, unassigned-only). ~1 second. |
+| 2 | `M2_SortByDistance` | Sorts the pasted Gemini list by Est. Driving Distance, closest first, renumbers Rank. |
+| 3 | `M3_AddSORDetails` | SOR Code / Trade / Rate (ex GST) - confident matches (~5 seconds, Area 12 default). |
+| 4 | `M4_AggressiveSORSearch` | Best-guess codes for rows without one (own column, red = low confidence, hover for alternatives). |
+| 5 | `M5_DecodeSORColumn` | Decodes both code columns (Decoded SOR + Aggressive Decoded) cheat-sheet style. |
+| 6 | `M6_LogGeminiSummary` | Suburb summary into a master file - asks append vs separate sheet, pick vs create master. |
+| 7 | `M7_BuildSMS` | WhatsApp click-to-send + copyable SMS Text per job. |
+| 8 | `M8_PrepAuditSheet` | Audit-list prep (replaces Miguel's old macros). |
+| 9 | `M9_ExportRouteToMaster` | Exports the route sheet into a master file - asks append vs separate sheet, pick vs create master. |
+
+## Route sheet columns (matches the reference layout)
+
+`Rank | Order Number | Response Type | Address | Building Suburb |
+Region / Corridor | Est. Driving Distance (km) | Approx. Distance from
+Previous Stop | Est. Drive Time | Straight-Line Distance (km) | Status |
+Task Title / Work Description | Unit | STATUS | APPOINTMENT | Name | Phone |
+Address (Maps) | Inspect & Report`
+
+- A-J headers: teal (2C5E8A); K-M and P-S: dark blue (1F4E79);
+  STATUS and APPOINTMENT: yellow.
+- STATUS and APPOINTMENT start blank for manual fill.
+- Inspect & Report flags `I&R` (inspect and report / IAR) or `PAS`
+  (PAS / gain entry jobs).
+- Columns A-L match the Gemini export - paste the sorted Gemini list
+  over A1:L (Paste > Values).
 
 ## Daily workflow
 
-1. Paste the day's WMS export into `M DATA` (as usual).
-2. `Alt+F8` > **ExtractRouteSheet**:
-   - Sheet name - pre-filled as today's `ddmmyyROUTE`
-   - Region - Macarthur / Inner City / Illawarra / ALL
-   - Completed only? - Yes / No
-3. The sheet is built with columns A-L matching the Gemini export:
-   `Rank | Order Number | Response Type | Address | Building Suburb |
-   Region / Corridor | Est. Driving Distance (km) | Approx. Distance from
-   Previous Stop | Est. Drive Time | Straight-Line Distance (km) | Status |
-   Task Title / Work Description`
-   plus computed extras M-Q: `Unit | Name | Phone | Inspect & Report |
-   APPOINTMENT`.
-4. Run the jobs through Gemini as you do today, then **copy the sorted list
-   from the Gemini file and paste it back over A1:L on the route sheet
-   (Paste > Values)** - that brings the route order, distances and drive
-   times. Delete any row the planner drops.
-5. Run **AddSORDetails** on the route sheet to fill SOR Code / Trade / Rate.
-   Rows with an uncertain match are flagged `?` - hover the SOR Code for the
-   runner-up alternatives.
-6. Run **LogGeminiSummary** and pick the Gemini export - the day's suburb
-   summary is appended to `SUBURB SUMMARY LOG`. (Or paste the Suburb_Summary
-   rows into that sheet yourself - the headers match exactly.)
-   Later: Insert > PivotTable on the log sheet to pivot by date/suburb.
-7. Fill APPOINTMENT by hand as usual.
+1. Paste the day's WMS export into `M DATA`.
+2. `M1_ExtractRouteSheet` (sheet name = today, region, Completed only,
+   unassigned only).
+3. Run the jobs through Gemini, paste the sorted list over A1:L
+   (Paste > Values).
+4. `M2_SortByDistance`, delete the leftover row(s) at the bottom.
+5. `M3_AddSORDetails` (area 12), `M4_AggressiveSORSearch`,
+   `M5_DecodeSORColumn`.
+6. `M6_LogGeminiSummary` - pick the Gemini file, choose append vs
+   separate sheet, pick or create the master
+   (`Suburb_Summary_Master.xlsx` by default).
+7. `M7_BuildSMS` - WhatsApp Message (click-to-send) + SMS Text
+   (copyable). Subcontractor is written as contractor in the text.
+8. Fill STATUS / APPOINTMENT by hand, then `M9_ExportRouteToMaster`
+   (append into ROUTE LOG with a Date column and alternating
+   light-blue / light-green day blocks, or a worksheet per date -
+   `Route_Master.xlsx` by default).
+9. Save.
 
-## The extras the macros add for free
+## Master files
 
-- **Unit** column parsed from the address (e.g. `2/165 RIVERSIDE DR` -> `2`)
-- **Name** extracted from the description ("Tenant Sam ...", "TNT RONALD ...")
-- **Phone** (02/04 numbers) - click to call (`tel:` hyperlink)
-- **Address** - click to open in Google Maps
-- **Inspect & Report** flag when the description mentions it
-- Duplicate addresses highlighted red
-- Order numbers kept as text (leading zeros preserved)
+| Macro | Default master | Inside |
+|---|---|---|
+| M6 | `Suburb_Summary_Master.xlsx` | SUBURB SUMMARY LOG (all days, dated, pivot-ready) or one worksheet per date |
+| M9 | `Route_Master.xlsx` | ROUTE LOG (Date column + full route layout, colours preserved) or one worksheet per date |
+
+Both ask: append into the shared sheet (Yes) or separate worksheet per
+date (No), then pick an existing master (file dialog) or create a new
+one (name). Masters live next to the daily workbook, or in the master
+folder (`OneDrive\DOWNER_Excel_Macro_Project_1` on this machine,
+`OneDrive - Downer\Ashok_Daily_Run_Downer_1` on the work machine).
 
 ## Install (pick ONE option)
 
@@ -69,7 +87,9 @@ SOR codes, and keeps a daily suburb-summary log for pivoting.
 ## Notes
 
 - `DATA - don't touch` and all other sheets are never modified.
-- Running the macro again with the same sheet name refreshes that sheet.
-- The SOR lookup needs the `DOWNER_SOR_Codes` folder next to the workbook.
-- The old auto-route (geocoding / OSRM) has been removed from the flow -
-  distances now come from your Gemini export, exactly as you asked.
+- Running a macro again with the same sheet name refreshes that sheet.
+- SOR catalogues are found automatically (workbook folder, then common
+  machine folders) - no configuration needed.
+- Macros run on the laptop/desktop only; the phone app can open the
+  finished file and use the clickable links (WhatsApp, phone).
+- Re-exporting the same date replaces that day's rows (never duplicates).
