@@ -152,9 +152,9 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     TraceLog "pass1 done, matched=" & n
 
     ' --- second pass: build output array ----------------------------
-    ' cols 1-18 = final output, 19-22 = sort keys (suburb, street, num, unit)
+    ' cols 1-19 = final output, 20-23 = sort keys (suburb, street, num, unit)
     Dim out() As Variant
-    ReDim out(1 To n, 1 To 22)
+    ReDim out(1 To n, 1 To 23)
     Dim r As Long
     Dim streetName As String, streetNum As Double, unitKey As String
     Dim addrS As String, titleS As String, phoneS As String
@@ -189,15 +189,16 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
                 out(r, 11) = st                                ' status
                 out(r, 12) = titleS                            ' task title / work description
                 out(r, 13) = ExtractUnit(addrS)                ' unit
-                out(r, 14) = ExtractName(titleS, phoneS)       ' name (best effort)
-                out(r, 15) = phoneS                            ' phone (hyperlink added later)
-                out(r, 16) = addrS                             ' address copy - own Maps link, survives the Gemini paste
-                out(r, 17) = HasIR(titleS)                     ' Inspect & Report flag
-                out(r, 18) = vbNullString                      ' appointment - manual
-                out(r, 19) = SafeStr(data(i, cSuburb))
-                out(r, 20) = streetName
-                out(r, 21) = streetNum
-                out(r, 22) = unitKey
+                out(r, 14) = vbNullString                      ' STATUS - manual (yellow column)
+                out(r, 15) = vbNullString                      ' appointment - manual (yellow column)
+                out(r, 16) = ExtractName(titleS, phoneS)       ' name (best effort)
+                out(r, 17) = phoneS                            ' phone (hyperlink added later)
+                out(r, 18) = addrS                             ' address copy - own Maps link, survives the Gemini paste
+                out(r, 19) = HasIR(titleS)                     ' Inspect & Report / PAS flag
+                out(r, 20) = SafeStr(data(i, cSuburb))
+                out(r, 21) = streetName
+                out(r, 22) = streetNum
+                out(r, 23) = unitKey
             End If
         End If
     Next i
@@ -213,12 +214,13 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     Set wsOut = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
     wsOut.Name = sheetName
 
-    wsOut.Range("A1:R1").Value = Array("Rank", "Order Number", "Response Type", "Address", "Building Suburb", _
+    wsOut.Range("A1:S1").Value = Array("Rank", "Order Number", "Response Type", "Address", "Building Suburb", _
                                        "Region / Corridor", "Est. Driving Distance (km)", _
                                        "Approx. Distance from Previous Stop", "Est. Drive Time", _
                                        "Straight-Line Distance (km)", "Status", "Task Title / Work Description", _
-                                       "Unit", "Name", "Phone", "Address (Maps)", "Inspect & Report", "APPOINTMENT")
-    wsOut.Range("A2").Resize(n, 22).Value = out
+                                       "Unit", "STATUS", "APPOINTMENT", "Name", "Phone", "Address (Maps)", _
+                                       "Inspect & Report")
+    wsOut.Range("A2").Resize(n, 23).Value = out
     TraceLog "array written"
 
     ' Force order numbers, response types, units and phones to TEXT
@@ -229,18 +231,18 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
         wsOut.Cells(k + 1, 2).Value = "'" & out(k, 2)
         wsOut.Cells(k + 1, 3).Value = "'" & out(k, 3)
         wsOut.Cells(k + 1, 13).Value = "'" & out(k, 13)
-        wsOut.Cells(k + 1, 15).Value = "'" & out(k, 15)
+        wsOut.Cells(k + 1, 17).Value = "'" & out(k, 17)
     Next k
 
     ' --- sort: suburb, street, street number, unit, order number ---
     With wsOut.Sort
         .SortFields.Clear
-        .SortFields.Add2 Key:=wsOut.Range("S2:S" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("T2:T" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("U2:U" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("V2:V" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=wsOut.Range("W2:W" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("B2:B" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SetRange wsOut.Range("A1:V" & n + 1)
+        .SetRange wsOut.Range("A1:W" & n + 1)
         .Header = xlYes
         .MatchCase = False
         .Orientation = xlTopToBottom
@@ -248,7 +250,7 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     End With
     TraceLog "sort done"
 
-    ' --- hyperlinks: address (D), address copy (P), phone (O) ---
+    ' --- hyperlinks: address (D), address copy (R), phone (Q) ---
     Dim iu As Long, uLink As String, pLink As String, phoneClean As String
     For iu = 1 To n
         uLink = "https://www.google.com/maps/search/?api=1&query=" & _
@@ -258,13 +260,13 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
         wsOut.Cells(iu + 1, 4).Formula = "=HYPERLINK(""" & uLink & """,""" & _
                     Replace(SafeStr(wsOut.Cells(iu + 1, 4).Value2), """", "") & """)"
         ' the copy keeps its link even after the Gemini paste overwrites column D
-        wsOut.Cells(iu + 1, 16).Formula = "=HYPERLINK(""" & uLink & """,""" & _
-                    Replace(SafeStr(wsOut.Cells(iu + 1, 16).Value2), """", "") & """)"
-        phoneClean = Replace(SafeStr(wsOut.Cells(iu + 1, 15).Value2), " ", "")
+        wsOut.Cells(iu + 1, 18).Formula = "=HYPERLINK(""" & uLink & """,""" & _
+                    Replace(SafeStr(wsOut.Cells(iu + 1, 18).Value2), """", "") & """)"
+        phoneClean = Replace(SafeStr(wsOut.Cells(iu + 1, 17).Value2), " ", "")
         If Len(phoneClean) > 0 Then
             pLink = "tel:" & phoneClean
-            wsOut.Cells(iu + 1, 15).Formula = "=HYPERLINK(""" & pLink & """,""" & _
-                        SafeStr(wsOut.Cells(iu + 1, 15).Value2) & """)"
+            wsOut.Cells(iu + 1, 17).Formula = "=HYPERLINK(""" & pLink & """,""" & _
+                        SafeStr(wsOut.Cells(iu + 1, 17).Value2) & """)"
         End If
     Next iu
     TraceLog "hyperlinks done"
@@ -273,16 +275,38 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     For i = 2 To n + 1
         wsOut.Cells(i, 1).Value = i - 1
     Next i
-    wsOut.Range("S:V").EntireColumn.Delete
+    wsOut.Range("T:W").EntireColumn.Delete
 
-    ' --- formatting ---
-    With wsOut.Range("A1:R1")
+    ' --- formatting (colours match the reference route sheet) ---
+    With wsOut.Range("A1:F1")
+        .Font.Bold = True
+        .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(44, 94, 138)
+        .HorizontalAlignment = xlCenter
+    End With
+    With wsOut.Range("G1:J1")
+        .Font.Bold = True
+        .Interior.Color = RGB(44, 94, 138)
+        .HorizontalAlignment = xlCenter
+    End With
+    With wsOut.Range("K1:M1")
         .Font.Bold = True
         .Font.Color = RGB(255, 255, 255)
         .Interior.Color = RGB(31, 78, 121)
         .HorizontalAlignment = xlCenter
     End With
-    With wsOut.Range("A1:R" & n + 1)
+    With wsOut.Range("N1:O1")
+        .Font.Bold = True
+        .Interior.Color = RGB(255, 255, 0)
+        .HorizontalAlignment = xlCenter
+    End With
+    With wsOut.Range("P1:S1")
+        .Font.Bold = True
+        .Font.Color = RGB(255, 255, 255)
+        .Interior.Color = RGB(31, 78, 121)
+        .HorizontalAlignment = xlCenter
+    End With
+    With wsOut.Range("A1:S" & n + 1)
         .Borders.LineStyle = xlContinuous
         .Borders.Weight = xlThin
     End With
@@ -299,20 +323,21 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     wsOut.Columns("K").ColumnWidth = 11
     wsOut.Columns("L").ColumnWidth = 60
     wsOut.Columns("M").ColumnWidth = 9
-    wsOut.Columns("N").ColumnWidth = 18
+    wsOut.Columns("N").ColumnWidth = 10
     wsOut.Columns("O").ColumnWidth = 14
-    wsOut.Columns("P").ColumnWidth = 30
-    wsOut.Columns("Q").ColumnWidth = 12
-    wsOut.Columns("R").ColumnWidth = 13
-    wsOut.Range("A2:R" & n + 1).VerticalAlignment = xlTop
+    wsOut.Columns("P").ColumnWidth = 18
+    wsOut.Columns("Q").ColumnWidth = 14
+    wsOut.Columns("R").ColumnWidth = 30
+    wsOut.Columns("S").ColumnWidth = 12
+    wsOut.Range("A2:S" & n + 1).VerticalAlignment = xlTop
     wsOut.Range("L2:L" & n + 1).WrapText = True
     wsOut.Range("D2:D" & n + 1).WrapText = True
-    wsOut.Range("P2:P" & n + 1).WrapText = True
+    wsOut.Range("R2:R" & n + 1).WrapText = True
 
     ' duplicate addresses highlighted red - applied to the Address (Maps)
-    ' column (P) so the Gemini paste over A:L can never wipe it out
+    ' column (R) so the Gemini paste over A:L can never wipe it out
     Dim dupRng As Range
-    Set dupRng = wsOut.Range("P2:P" & n + 1)
+    Set dupRng = wsOut.Range("R2:R" & n + 1)
     dupRng.FormatConditions.AddUniqueValues
     dupRng.FormatConditions(1).SetFirstPriority
     dupRng.FormatConditions(1).DupeUnique = xlDuplicate
@@ -320,7 +345,7 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     dupRng.FormatConditions(1).Interior.Color = RGB(255, 199, 206)
     dupRng.FormatConditions(1).StopIfTrue = False
 
-    wsOut.Range("A1:R1").AutoFilter
+    wsOut.Range("A1:S1").AutoFilter
     On Error Resume Next
     wsOut.Activate
     wsOut.Range("A2").Select
@@ -500,6 +525,12 @@ Private Function HasIR(ByVal title As String) As String
     re.Pattern = "[Ii]nspect\s*([Aa]nd|&)?\s*[Rr]eport|[Ii]\s*&\s*[Rr]|\b[Ii][Aa][Rr]\b"
     If re.Test(title) Then
         HasIR = "I&R"
+        Exit Function
+    End If
+    ' PAS / gain entry jobs (e.g. locksmith needed to gain entry)
+    re.Pattern = "\bPAS\b|[Gg]ain(?:ing)?\s+[Ee]ntry|[Ee]ntry\s+(?:is\s+)?[Nn]eeded"
+    If re.Test(title) Then
+        HasIR = "PAS"
     Else
         HasIR = ""
     End If
@@ -1741,6 +1772,9 @@ Private Function ShortIssue(ByVal t As String, Optional ByVal maxLen As Long = 6
     ' drop phone numbers
     re.Pattern = "0[24][\d\s\-]{7,11}"
     t = re.Replace(t, "")
+    ' subcontractor -> contractor
+    re.Pattern = "[Ss]ub[\-\s]?contractors?"
+    t = re.Replace(t, "contractor")
     ' drop common lead-in noise
     re.Pattern = "^\s*([Mm]y[Hh]ousing\s+[Rr]epairs?\s+[Rr]equest[\.\:\- ]*|[Rr][Ee][Cc][Aa][Ll][Ll]\s+[Ww][Oo]-?\S+[:\- ]*|[Tt]enant\s*'?s?\s+(?:[Cc]alled|[Rr]eports?|[Rr]eported|[Aa]dvis(?:es|ed)|[Hh]as\s+[Rr]eported)\s+(?:to\s+)?(?:advise|report|advised|reported)?\s*(?:that\s+)?|[Tt][Nn][Tt]\s*-?\s*(?:[Cc]alled|[Rr]eport(?:s|ed)|[Aa]dvis(?:es|ed))?\s*)"
     t = re.Replace(t, "")
