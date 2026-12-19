@@ -770,14 +770,21 @@ Public Sub M6_LogGeminiSummary()
              "Pick the Gemini export (the one with a Suburb_Summary sheet)")
     If VarType(fName) = vbBoolean Then Exit Sub   ' cancelled
 
-    If Not LogGeminiCore(wb, CStr(fName), False) Then
+    Dim appendMode As Boolean
+    appendMode = (MsgBox("Append into the shared SUBURB SUMMARY LOG sheet?" & vbCrLf & _
+                         "Yes = one sheet with all days" & vbCrLf & _
+                         "No  = separate worksheet for this date", _
+                         vbYesNo + vbQuestion, "Suburb summary log") = vbYes)
+
+    If Not LogGeminiCore(wb, CStr(fName), False, appendMode) Then
         MsgBox "Nothing was appended (no Suburb_Summary sheet found, or all rows already logged).", _
                vbExclamation, "Suburb summary log"
     End If
 End Sub
 
 Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
-                              Optional ByVal quiet As Boolean = False) As Boolean
+                              Optional ByVal quiet As Boolean = False, _
+                              Optional ByVal appendMode As Boolean = True) As Boolean
     On Error GoTo fail
     LogGeminiCore = False
 
@@ -840,73 +847,122 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
 
     ' the log sheet lives inside the master
     Dim logWs As Worksheet
-    On Error Resume Next
-    Set logWs = mWb.Worksheets("SUBURB SUMMARY LOG")
-    On Error GoTo fail
-    If logWs Is Nothing Then
-        Set logWs = mWb.Worksheets.Add(After:=mWb.Worksheets(mWb.Worksheets.Count))
-        logWs.Name = "SUBURB SUMMARY LOG"
-        logWs.Range("A1:J1").Value = Array("Date", "Day", "Route Stop #", "Building Suburb", _
-                                           "Region / Corridor", "Avg Driving Distance (km)", _
-                                           "Total Work Orders", "24H Urgent", "5D Priority", _
-                                           "10D / 18D-A Routine")
+    Dim logLast As Long
+    Dim appended As Long
+    Dim i As Long, j As Long, r As Long
+    Dim dt As Variant, subb As String, stopNo As String, dup As Boolean
+    Dim sheetName As String
+    appended = 0
+    If appendMode Then
+        On Error Resume Next
+        Set logWs = mWb.Worksheets("SUBURB SUMMARY LOG")
+        On Error GoTo fail
+        If logWs Is Nothing Then
+            Set logWs = mWb.Worksheets.Add(After:=mWb.Worksheets(mWb.Worksheets.Count))
+            logWs.Name = "SUBURB SUMMARY LOG"
+            logWs.Range("A1:J1").Value = Array("Date", "Day", "Route Stop #", "Building Suburb", _
+                                               "Region / Corridor", "Avg Driving Distance (km)", _
+                                               "Total Work Orders", "24H Urgent", "5D Priority", _
+                                               "10D / 18D-A Routine")
+            With logWs.Range("A1:J1")
+                .Font.Bold = True
+                .Font.Color = RGB(255, 255, 255)
+                .Interior.Color = RGB(31, 78, 121)
+                .HorizontalAlignment = xlCenter
+            End With
+        End If
+        logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
+
+        ' append each summary row (skip empty rows and the TOTAL row)
+        For i = 2 To UBound(gData, 1)
+            dt = gData(i, 1)
+            subb = SafeStr(gData(i, 4))
+            stopNo = SafeStr(gData(i, 3))
+            If Len(subb) > 0 And Len(stopNo) > 0 Then
+                ' skip if this date + suburb is already in the log
+                dup = False
+                For r = 2 To logLast
+                    If StrComp(CStr(logWs.Cells(r, 1).Value2), CStr(dt), vbTextCompare) = 0 And _
+                       StrComp(SafeStr(logWs.Cells(r, 4).Value2), subb, vbTextCompare) = 0 Then
+                        dup = True
+                        Exit For
+                    End If
+                Next r
+                If Not dup Then
+                    logLast = logLast + 1
+                    For j = 1 To 10
+                        logWs.Cells(logLast, j).Value = gData(i, j)
+                    Next j
+                    If IsDate(dt) Then logWs.Cells(logLast, 2).Value = Format$(dt, "ddd")
+                    appended = appended + 1
+                End If
+            End If
+        Next i
+
+        If appended = 0 Then
+            TraceLog "summary log: nothing new to append"
+            If Not createdMaster Then mWb.Close False
+            LogGeminiCore = False
+            Exit Function
+        End If
+
+        ' sort the whole log by date then route stop number
+        With logWs.Sort
+            .SortFields.Clear
+            .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+            .SortFields.Add2 Key:=logWs.Range("C2:C" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+            .SetRange logWs.Range("A1:J" & logLast)
+            .Header = xlYes
+            .MatchCase = False
+            .Orientation = xlTopToBottom
+            .Apply
+        End With
+    Else
+        ' separate worksheet per date
+        sheetName = "Summary"
+        dt = gData(2, 1)
+        On Error Resume Next
+        sheetName = Format$(CDate(dt), "dd-mm-yyyy")
+        On Error GoTo fail
+        On Error Resume Next
+        Set logWs = mWb.Worksheets(sheetName)
+        On Error GoTo fail
+        If logWs Is Nothing Then
+            Set logWs = mWb.Worksheets.Add(After:=mWb.Worksheets(mWb.Worksheets.Count))
+            logWs.Name = sheetName
+        End If
+        logWs.Cells.Clear
+        Dim gh As Long
+        For gh = 1 To 10
+            logWs.Cells(1, gh).Value = gData(1, gh)
+        Next gh
         With logWs.Range("A1:J1")
             .Font.Bold = True
             .Font.Color = RGB(255, 255, 255)
             .Interior.Color = RGB(31, 78, 121)
             .HorizontalAlignment = xlCenter
         End With
-    End If
-    Dim logLast As Long
-    logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
-
-    ' append each summary row (skip empty rows and the TOTAL row)
-    Dim i As Long, j As Long, r As Long
-    Dim dt As Variant, subb As String, stopNo As String, dup As Boolean
-    Dim appended As Long
-    For i = 2 To UBound(gData, 1)
-        dt = gData(i, 1)
-        subb = SafeStr(gData(i, 4))
-        stopNo = SafeStr(gData(i, 3))
-        If Len(subb) > 0 And Len(stopNo) > 0 Then
-            ' skip if this date + suburb is already in the log
-            dup = False
-            For r = 2 To logLast
-                If StrComp(CStr(logWs.Cells(r, 1).Value2), CStr(dt), vbTextCompare) = 0 And _
-                   StrComp(SafeStr(logWs.Cells(r, 4).Value2), subb, vbTextCompare) = 0 Then
-                    dup = True
-                    Exit For
-                End If
-            Next r
-            If Not dup Then
-                logLast = logLast + 1
+        Dim gr As Long
+        gr = 0
+        For i = 2 To UBound(gData, 1)
+            subb = SafeStr(gData(i, 4))
+            stopNo = SafeStr(gData(i, 3))
+            If Len(subb) > 0 And Len(stopNo) > 0 Then
+                gr = gr + 1
                 For j = 1 To 10
-                    logWs.Cells(logLast, j).Value = gData(i, j)
+                    logWs.Cells(gr + 1, j).Value = gData(i, j)
                 Next j
-                If IsDate(dt) Then logWs.Cells(logLast, 2).Value = Format$(dt, "ddd")
-                appended = appended + 1
+                If IsDate(gData(i, 1)) Then logWs.Cells(gr + 1, 2).Value = Format$(gData(i, 1), "ddd")
             End If
-        End If
-    Next i
-
-    If appended = 0 Then
-        TraceLog "summary log: nothing new to append"
-        If Not createdMaster Then mWb.Close False
-        LogGeminiCore = False
-        Exit Function
+        Next i
+        appended = gr
+        logLast = gr + 1
     End If
 
-    ' sort the whole log by date then route stop number
-    With logWs.Sort
-        .SortFields.Clear
-        .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SortFields.Add2 Key:=logWs.Range("C2:C" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SetRange logWs.Range("A1:J" & logLast)
-        .Header = xlYes
-        .MatchCase = False
-        .Orientation = xlTopToBottom
-        .Apply
-    End With
+    ' remove the default empty sheet now that the log sheet exists
+    On Error Resume Next
+    mWb.Worksheets("Sheet1").Delete
+    On Error GoTo fail
 
     ' formatting
     logWs.Range("A2:A" & logLast).NumberFormat = "dd/mm/yyyy"
@@ -950,11 +1006,14 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
     TraceLog "summary log: appended " & appended & " rows, total " & logLast - 1
     LogGeminiCore = True
     If Not quiet Then
-        MsgBox "Appended " & appended & " rows to Suburb_Summary_Master.xlsx." & vbCrLf & _
-               "The log now has " & logLast - 1 & " rows, sorted by date." & vbCrLf & vbCrLf & _
-               "Open Suburb_Summary_Master.xlsx any time, then Insert > PivotTable" & vbCrLf & _
-               "on its sheet to pivot across all days.", _
-               vbInformation, "Suburb summary log"
+        If appendMode Then
+            MsgBox "Appended " & appended & " rows to SUBURB SUMMARY LOG." & vbCrLf & _
+                   "The log now has " & logLast - 1 & " rows, sorted by date.", _
+                   vbInformation, "Suburb summary log"
+        Else
+            MsgBox "Wrote " & appended & " rows to sheet """ & sheetName & """ in the master.", _
+                   vbInformation, "Suburb summary log"
+        End If
     End If
     Exit Function
 
@@ -1810,6 +1869,11 @@ Public Sub M9_ExportRouteToMaster()
                           "Yes = pick the master file" & vbCrLf & _
                           "No  = create a NEW master file", _
                           vbYesNo + vbQuestion, "Route master") = vbYes)
+    Dim appendMode As Boolean
+    appendMode = (MsgBox("Append into the shared ROUTE LOG sheet?" & vbCrLf & _
+                         "Yes = one sheet, all dates stacked" & vbCrLf & _
+                         "No  = separate worksheet for this date", _
+                         vbYesNo + vbQuestion, "Route master") = vbYes)
     Dim mf As String
     mf = ""
     If useExisting Then
@@ -1824,7 +1888,7 @@ Public Sub M9_ExportRouteToMaster()
         On Error GoTo 0
         fName = Application.GetOpenFilename("Excel files (*.xlsx), *.xlsx", , "Pick the master file")
         If VarType(fName) = vbBoolean Then Exit Sub   ' cancelled
-        ExportRouteToMasterCore ws, d, False, CStr(fName)
+        ExportRouteToMasterCore ws, d, False, CStr(fName), appendMode
         Exit Sub
     End If
     mf = InputBox("Name for the new master file:", "Route master", "Route_Master_2.xlsx")
@@ -1833,10 +1897,10 @@ Public Sub M9_ExportRouteToMaster()
     If Len(mf) = 0 Then Exit Sub
     If LCase$(Right$(mf, 5)) <> ".xlsx" Then mf = mf & ".xlsx"
 
-    ExportRouteToMasterCore ws, d, False, mf
+    ExportRouteToMasterCore ws, d, False, mf, appendMode
 End Sub
 
-Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Optional ByVal quiet As Boolean = False, Optional ByVal masterFile As String = "")
+Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Optional ByVal quiet As Boolean = False, Optional ByVal masterFile As String = "", Optional ByVal appendMode As Boolean = False)
     On Error GoTo fail
     TraceLog "ROUTE MASTER: entry date=" & d
 
@@ -1906,19 +1970,83 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
     Else
         Set mWb = Application.Workbooks.Add
         created = True
-        ' remove the default empty sheet so the master only has ROUTE LOG
-        Application.DisplayAlerts = False
+    End If
+
+    Dim logWs As Worksheet
+    If appendMode Then
+        ' shared ROUTE LOG sheet - all dates stacked with a Date column
         On Error Resume Next
-        mWb.Worksheets(1).Delete
+        Set logWs = mWb.Worksheets("ROUTE LOG")
         On Error GoTo fail
-        Application.DisplayAlerts = True
+        If logWs Is Nothing Then
+            Set logWs = mWb.Worksheets.Add(After:=mWb.Worksheets(mWb.Worksheets.Count))
+            logWs.Name = "ROUTE LOG"
+            logWs.Cells(1, 1).Value = "Date"
+            ws.Range(ws.Cells(1, 1), ws.Cells(1, lastCol)).Copy
+            logWs.Cells(1, 2).PasteSpecial xlPasteAll
+            Application.CutCopyMode = False
+            With logWs.Cells(1, 1)
+                .Font.Bold = True
+                .Font.Color = RGB(255, 255, 255)
+                .Interior.Color = RGB(31, 78, 121)
+                .HorizontalAlignment = xlCenter
+            End With
+        End If
+        ' replace this date's rows, then append with full formatting
+        Dim logLast As Long
+        logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
+        Dim dSerial As Double
+        On Error Resume Next
+        dSerial = CDbl(CDate(d))
+        On Error GoTo fail
+        Dim rr As Long
+        For rr = logLast To 2 Step -1
+            If IsNumeric(logWs.Cells(rr, 1).Value2) Then
+                If CDbl(logWs.Cells(rr, 1).Value2) = dSerial Then
+                    logWs.Rows(rr).Delete
+                End If
+            End If
+        Next rr
+        logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
+        Dim srcRng As Range
+        Set srcRng = ws.Range(ws.Cells(2, 1), ws.Cells(lastRow, lastCol))
+        srcRng.Copy
+        logWs.Cells(logLast + 1, 2).PasteSpecial xlPasteAll
+        Application.CutCopyMode = False
+        Dim dtVal As Variant
+        On Error Resume Next
+        dtVal = CDate(d)
+        On Error GoTo fail
+        Dim nRows As Long
+        nRows = lastRow - 1
+        Dim k2 As Long
+        For k2 = 1 To nRows
+            logWs.Cells(logLast + k2, 1).Value = dtVal
+        Next k2
+        logLast = logLast + nRows
+        logWs.Range("A2:A" & logLast).NumberFormat = "dd/mm/yyyy"
+        With logWs.Sort
+            .SortFields.Clear
+            .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+            .SortFields.Add2 Key:=logWs.Range("B2:B" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+            .SetRange logWs.Range(logWs.Cells(1, 1), logWs.Cells(logLast, lastCol + 1))
+            .Header = xlYes
+            .MatchCase = False
+            .Orientation = xlTopToBottom
+            .Apply
+        End With
+        logWs.Columns("A").ColumnWidth = 12
+        logWs.Range("A1").AutoFilter
+        On Error Resume Next
+        logWs.Range("A1").Select
+        On Error GoTo fail
+        GoTo saveMaster
     End If
 
     ' one worksheet per date inside the master
     Dim sheetName As String
     sheetName = Replace(d, "/", "-")
     If IsDate(d) Then sheetName = Format$(CDate(d), "dd-mm-yyyy")
-    Dim logWs As Worksheet
     On Error Resume Next
     Set logWs = mWb.Worksheets(sheetName)
     On Error GoTo fail
@@ -1939,6 +2067,10 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
     logWs.Range("A1").Select
     On Error GoTo fail
 
+saveMaster:
+    On Error Resume Next
+    mWb.Worksheets("Sheet1").Delete
+    On Error GoTo fail
     If created Then
         On Error Resume Next
         mWb.SaveAs masterPath, 51
@@ -1956,10 +2088,14 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
 
     TraceLog "route master: exported " & lastRow - 1 & " rows for " & d & " into sheet " & sheetName
     If Not quiet Then
-        MsgBox "Exported " & lastRow - 1 & " rows for " & d & "." & vbCrLf & _
-               "Sheet """ & sheetName & """ in the master has been updated." & vbCrLf & vbCrLf & _
-               "Each date gets its own worksheet in the master file.", _
-               vbInformation, "Route master"
+        If appendMode Then
+            MsgBox "Appended " & lastRow - 1 & " rows for " & d & " to the ROUTE LOG sheet.", _
+                   vbInformation, "Route master"
+        Else
+            MsgBox "Exported " & lastRow - 1 & " rows for " & d & "." & vbCrLf & _
+                   "Sheet """ & sheetName & """ in the master has been updated.", _
+                   vbInformation, "Route master"
+        End If
     End If
 
     Exit Sub
