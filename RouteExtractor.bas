@@ -776,7 +776,37 @@ Public Sub M6_LogGeminiSummary()
                          "No  = separate worksheet for this date", _
                          vbYesNo + vbQuestion, "Suburb summary log") = vbYes)
 
-    If Not LogGeminiCore(wb, CStr(fName), False, appendMode) Then
+    Dim useExisting As Boolean
+    useExisting = (MsgBox("Append to an EXISTING master file?" & vbCrLf & _
+                          "Yes = pick the master file" & vbCrLf & _
+                          "No  = create a NEW master file", _
+                          vbYesNo + vbQuestion, "Suburb summary log") = vbYes)
+    Dim mf As String
+    mf = ""
+    If useExisting Then
+        Dim fName2 As Variant
+        Dim startDir As String
+        On Error Resume Next
+        startDir = Environ$("OneDrive") & "\DOWNER_Excel_Macro_Project_1"
+        If Dir(startDir, vbDirectory) = "" Then startDir = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1"
+        If Dir(startDir, vbDirectory) = "" Then startDir = wb.Path
+        ChDir startDir
+        On Error GoTo 0
+        fName2 = Application.GetOpenFilename("Excel files (*.xlsx), *.xlsx", , "Pick the master file")
+        If VarType(fName2) = vbBoolean Then Exit Sub   ' cancelled
+        If Not LogGeminiCore(wb, CStr(fName), False, appendMode, CStr(fName2)) Then
+            MsgBox "Nothing was appended (no Suburb_Summary sheet found, or all rows already logged).", _
+                   vbExclamation, "Suburb summary log"
+        End If
+        Exit Sub
+    End If
+    mf = InputBox("Name for the new master file:", "Suburb summary log", "Suburb_Summary_Master_2.xlsx")
+    If StrPtr(mf) = 0 Then Exit Sub
+    mf = Trim$(mf)
+    If Len(mf) = 0 Then Exit Sub
+    If LCase$(Right$(mf, 5)) <> ".xlsx" Then mf = mf & ".xlsx"
+
+    If Not LogGeminiCore(wb, CStr(fName), False, appendMode, mf) Then
         MsgBox "Nothing was appended (no Suburb_Summary sheet found, or all rows already logged).", _
                vbExclamation, "Suburb summary log"
     End If
@@ -784,7 +814,8 @@ End Sub
 
 Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
                               Optional ByVal quiet As Boolean = False, _
-                              Optional ByVal appendMode As Boolean = True) As Boolean
+                              Optional ByVal appendMode As Boolean = True, _
+                              Optional ByVal masterFile As String = "") As Boolean
     On Error GoTo fail
     LogGeminiCore = False
 
@@ -822,7 +853,19 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
     ' find or create the MASTER summary workbook next to the daily file
     ' (one consolidated log for all days - the daily workbook stays clean)
     Dim masterPath As String
-    masterPath = wb.Path & "\Suburb_Summary_Master.xlsx"
+    If Len(masterFile) > 0 Then
+        If InStr(masterFile, "\") > 0 Then
+            masterPath = masterFile
+        Else
+            Dim mFolder2 As String
+            mFolder2 = Environ$("OneDrive") & "\DOWNER_Excel_Macro_Project_1"
+            If Dir(mFolder2, vbDirectory) = "" Then mFolder2 = Environ$("USERPROFILE") & "\OneDrive - Downer\Ashok_Daily_Run_Downer_1"
+            If Dir(mFolder2, vbDirectory) = "" Then mFolder2 = wb.Path
+            masterPath = mFolder2 & "\" & masterFile
+        End If
+    Else
+        masterPath = wb.Path & "\Suburb_Summary_Master.xlsx"
+    End If
     TraceLog "summary master: " & masterPath
     Dim mWb As Workbook
     Dim createdMaster As Boolean
@@ -917,6 +960,32 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
             .Orientation = xlTopToBottom
             .Apply
         End With
+
+        ' colour each day's Date block with the next palette colour
+        Dim pal(1 To 8) As Long
+        pal(1) = RGB(255, 235, 156)
+        pal(2) = RGB(198, 239, 206)
+        pal(3) = RGB(189, 215, 238)
+        pal(4) = RGB(252, 213, 180)
+        pal(5) = RGB(217, 206, 241)
+        pal(6) = RGB(255, 199, 206)
+        pal(7) = RGB(189, 238, 238)
+        pal(8) = RGB(226, 239, 218)
+        Dim block As Long
+        block = 0
+        Dim prevD As Double
+        prevD = -1
+        Dim ri As Long
+        For ri = 2 To logLast
+            If IsNumeric(logWs.Cells(ri, 1).Value2) Then
+                If CDbl(logWs.Cells(ri, 1).Value2) <> prevD Then
+                    block = block + 1
+                    If block > 8 Then block = 1
+                    prevD = CDbl(logWs.Cells(ri, 1).Value2)
+                End If
+                logWs.Cells(ri, 1).Interior.Color = pal(block)
+            End If
+        Next ri
     Else
         ' separate worksheet per date
         sheetName = "Summary"
@@ -1996,9 +2065,7 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
         Dim logLast As Long
         logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
         Dim dSerial As Double
-        On Error Resume Next
-        dSerial = CDbl(CDate(d))
-        On Error GoTo fail
+        dSerial = DateSerialFromText(d)
         Dim rr As Long
         For rr = logLast To 2 Step -1
             If IsNumeric(logWs.Cells(rr, 1).Value2) Then
@@ -2014,9 +2081,7 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
         logWs.Cells(logLast + 1, 2).PasteSpecial xlPasteAll
         Application.CutCopyMode = False
         Dim dtVal As Variant
-        On Error Resume Next
-        dtVal = CDate(d)
-        On Error GoTo fail
+        dtVal = DateSerialFromText(d)
         Dim nRows As Long
         nRows = lastRow - 1
         Dim k2 As Long
@@ -2036,6 +2101,31 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
             .Apply
         End With
         logWs.Columns("A").ColumnWidth = 12
+        ' colour each day's Date block with the next palette colour
+        Dim pal(1 To 8) As Long
+        pal(1) = RGB(255, 235, 156)
+        pal(2) = RGB(198, 239, 206)
+        pal(3) = RGB(189, 215, 238)
+        pal(4) = RGB(252, 213, 180)
+        pal(5) = RGB(217, 206, 241)
+        pal(6) = RGB(255, 199, 206)
+        pal(7) = RGB(189, 238, 238)
+        pal(8) = RGB(226, 239, 218)
+        Dim block As Long
+        block = 0
+        Dim prevD As Double
+        prevD = -1
+        Dim ri As Long
+        For ri = 2 To logLast
+            If IsNumeric(logWs.Cells(ri, 1).Value2) Then
+                If CDbl(logWs.Cells(ri, 1).Value2) <> prevD Then
+                    block = block + 1
+                    If block > 8 Then block = 1
+                    prevD = CDbl(logWs.Cells(ri, 1).Value2)
+                End If
+                logWs.Cells(ri, 1).Interior.Color = pal(block)
+            End If
+        Next ri
         logWs.Range("A1").AutoFilter
         On Error Resume Next
         logWs.Range("A1").Select
@@ -2045,8 +2135,7 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
 
     ' one worksheet per date inside the master
     Dim sheetName As String
-    sheetName = Replace(d, "/", "-")
-    If IsDate(d) Then sheetName = Format$(CDate(d), "dd-mm-yyyy")
+    sheetName = Format$(DateSerialFromText(d), "dd-mm-yyyy")
     On Error Resume Next
     Set logWs = mWb.Worksheets(sheetName)
     On Error GoTo fail
@@ -2367,6 +2456,23 @@ End Function
 
 ' Error-safe string conversion: formula errors become empty strings
 ' instead of crashing the macro.
+Private Function DateSerialFromText(ByVal t As String) As Double
+    ' deterministic d/m/y or d-m-y parse (locale-proof)
+    Dim parts As Variant
+    DateSerialFromText = 0
+    t = Replace(t, "-", "/")
+    parts = Split(t, "/")
+    On Error Resume Next
+    If UBound(parts) >= 2 Then
+        DateSerialFromText = DateSerial(CInt(parts(2)), CInt(parts(1)), CInt(parts(0)))
+    End If
+    If Err.Number <> 0 Or DateSerialFromText = 0 Then
+        Err.Clear
+        DateSerialFromText = CDbl(CDate(t))
+    End If
+    On Error GoTo 0
+End Function
+
 Private Function SafeStr(ByVal v As Variant) As String
     If IsError(v) Then
         SafeStr = ""
