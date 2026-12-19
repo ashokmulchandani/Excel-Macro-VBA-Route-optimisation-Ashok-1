@@ -961,16 +961,10 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
             .Apply
         End With
 
-        ' colour each day's Date block with the next palette colour
-        Dim pal(1 To 8) As Long
-        pal(1) = RGB(255, 235, 156)
-        pal(2) = RGB(198, 239, 206)
-        pal(3) = RGB(189, 215, 238)
-        pal(4) = RGB(252, 213, 180)
-        pal(5) = RGB(217, 206, 241)
-        pal(6) = RGB(255, 199, 206)
-        pal(7) = RGB(189, 238, 238)
-        pal(8) = RGB(226, 239, 218)
+        ' alternate light blue / light green per day block
+        Dim colBlue As Long, colGreen As Long
+        colBlue = RGB(189, 215, 238)
+        colGreen = RGB(198, 239, 206)
         Dim block As Long
         block = 0
         Dim prevD As Double
@@ -980,10 +974,13 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
             If IsNumeric(logWs.Cells(ri, 1).Value2) Then
                 If CDbl(logWs.Cells(ri, 1).Value2) <> prevD Then
                     block = block + 1
-                    If block > 8 Then block = 1
                     prevD = CDbl(logWs.Cells(ri, 1).Value2)
                 End If
-                logWs.Cells(ri, 1).Interior.Color = pal(block)
+                If (block Mod 2) = 1 Then
+                    logWs.Cells(ri, 1).Interior.Color = colBlue
+                Else
+                    logWs.Cells(ri, 1).Interior.Color = colGreen
+                End If
             End If
         Next ri
     Else
@@ -2101,16 +2098,10 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
             .Apply
         End With
         logWs.Columns("A").ColumnWidth = 12
-        ' colour each day's Date block with the next palette colour
-        Dim pal(1 To 8) As Long
-        pal(1) = RGB(255, 235, 156)
-        pal(2) = RGB(198, 239, 206)
-        pal(3) = RGB(189, 215, 238)
-        pal(4) = RGB(252, 213, 180)
-        pal(5) = RGB(217, 206, 241)
-        pal(6) = RGB(255, 199, 206)
-        pal(7) = RGB(189, 238, 238)
-        pal(8) = RGB(226, 239, 218)
+        ' alternate light blue / light green per day block
+        Dim colBlue As Long, colGreen As Long
+        colBlue = RGB(189, 215, 238)
+        colGreen = RGB(198, 239, 206)
         Dim block As Long
         block = 0
         Dim prevD As Double
@@ -2120,10 +2111,13 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
             If IsNumeric(logWs.Cells(ri, 1).Value2) Then
                 If CDbl(logWs.Cells(ri, 1).Value2) <> prevD Then
                     block = block + 1
-                    If block > 8 Then block = 1
                     prevD = CDbl(logWs.Cells(ri, 1).Value2)
                 End If
-                logWs.Cells(ri, 1).Interior.Color = pal(block)
+                If (block Mod 2) = 1 Then
+                    logWs.Cells(ri, 1).Interior.Color = colBlue
+                Else
+                    logWs.Cells(ri, 1).Interior.Color = colGreen
+                End If
             End If
         Next ri
         logWs.Range("A1").AutoFilter
