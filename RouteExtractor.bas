@@ -2087,6 +2087,16 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
         Next k2
         logLast = logLast + nRows
         logWs.Range("A2:A" & logLast).NumberFormat = "dd/mm/yyyy"
+        ' preserve source column widths and row heights
+        Dim cw As Long
+        For cw = 1 To lastCol
+            logWs.Columns(cw + 1).ColumnWidth = ws.Columns(cw).ColumnWidth
+        Next cw
+        logWs.Rows(1).RowHeight = ws.Rows(1).RowHeight
+        Dim rh As Long
+        For rh = 1 To nRows
+            logWs.Rows(logLast - nRows + rh).RowHeight = ws.Rows(rh + 1).RowHeight
+        Next rh
         With logWs.Sort
             .SortFields.Clear
             .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
@@ -2145,6 +2155,12 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
     logWs.Range("A1").PasteSpecial xlPasteAll
     logWs.Range("A1").PasteSpecial xlPasteColumnWidths
     Application.CutCopyMode = False
+    ' preserve source row heights (widths came with the paste)
+    Dim rh2 As Long
+    logWs.Rows(1).RowHeight = ws.Rows(1).RowHeight
+    For rh2 = 2 To lastRow
+        logWs.Rows(rh2).RowHeight = ws.Rows(rh2).RowHeight
+    Next rh2
     logWs.Range("A1").AutoFilter
     On Error Resume Next
     logWs.Range("A1").Select
