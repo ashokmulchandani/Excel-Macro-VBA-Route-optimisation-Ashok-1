@@ -777,9 +777,9 @@ Public Sub M6_LogGeminiSummary()
                          vbYesNo + vbQuestion, "Suburb summary log") = vbYes)
 
     Dim useExisting As Boolean
-    useExisting = (MsgBox("Append to an EXISTING master file?" & vbCrLf & _
-                          "Yes = pick the master file" & vbCrLf & _
-                          "No  = create a NEW master file", _
+    useExisting = (MsgBox("MASTER FILE - what do you want?" & vbCrLf & _
+                          "Yes = PICK an existing master (file dialog)" & vbCrLf & _
+                          "No  = CREATE a new master (type a name)", _
                           vbYesNo + vbQuestion, "Suburb summary log") = vbYes)
     Dim mf As String
     mf = ""
@@ -1931,9 +1931,9 @@ Public Sub M9_ExportRouteToMaster()
     If Len(d) = 0 Then d = Format(Date, "dd/mm/yyyy")
 
     Dim useExisting As Boolean
-    useExisting = (MsgBox("Append to an EXISTING master file?" & vbCrLf & _
-                          "Yes = pick the master file" & vbCrLf & _
-                          "No  = create a NEW master file", _
+    useExisting = (MsgBox("MASTER FILE - what do you want?" & vbCrLf & _
+                          "Yes = PICK an existing master (file dialog)" & vbCrLf & _
+                          "No  = CREATE a new master (type a name)", _
                           vbYesNo + vbQuestion, "Route master") = vbYes)
     Dim appendMode As Boolean
     appendMode = (MsgBox("Append into the shared ROUTE LOG sheet?" & vbCrLf & _
