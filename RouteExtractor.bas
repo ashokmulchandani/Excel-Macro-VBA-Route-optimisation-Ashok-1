@@ -2242,6 +2242,91 @@ fail:
     End If
 End Sub
 
+Public Sub M10_MarkEasyJobs()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+    MarkEasyJobsCore ws, False
+End Sub
+
+Private Sub MarkEasyJobsCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    Dim cJob As Long
+    cJob = FindCol(ws, "Task Title / Work Description")
+    If cJob = 0 Then
+        WarnOrRaise quiet, "No 'Task Title / Work Description' column on this sheet." & vbCrLf & _
+                    "Run this on the route sheet created by M1_ExtractRouteSheet.", "Mark easy jobs"
+        Exit Sub
+    End If
+    Dim lastRow As Long
+    lastRow = ws.Cells(ws.Rows.Count, cJob).End(xlUp).Row
+    If lastRow < 2 Then Exit Sub
+
+    ' Miguel's shortlist rule: quick one-visit jobs (taps, lights,
+    ' locks, handles, small leaks...) vs complex/urgent ones
+    Dim easyWords As Variant
+    easyWords = Array("tap", "taps", "tapware", "washer", "washers", "dripping", "drips", "spout", _
+                      "leaking", "leak", "lock", "locks", "latch", "handle", "hinge", "hinges", _
+                      "gate", "shower head", "flush", "button", "window", "windows", "cupboard", _
+                      "pantry", "rehang", "realign", "cistern", "plug", "light fitting", _
+                      "light switch", "screen door")
+    Dim hardWords As Variant
+    hardWords = Array("fuse", "spark", "burnt", "burning", "mould", "mold", "carpet", "rot", _
+                      "trip hazard", "pas", "gain entry", "locksmith", "recall", "excavate", _
+                      "underground", "hws", "hot water", "air con", "fence", "roof", "ceiling", _
+                      "structural", "cracked", "sharp", "risk", "disabled", "safety", "asbestos", _
+                      "sliding door", "blocked", "block", "mains", "short circuit", "floor", _
+                      "off the tracks", "tracks", "detached", "snapped", "must call", "dead", _
+                      "banging", "noise", "drain", "supply")
+
+    Dim i As Long
+    Dim t As String
+    Dim w As Variant
+    Dim easyHit As Boolean
+    Dim hardHit As Boolean
+    Dim marked As Long
+    ' clear previous greens so re-runs stay clean
+    ws.Range(ws.Cells(2, cJob), ws.Cells(lastRow, cJob)).Interior.ColorIndex = 0
+    For i = 2 To lastRow
+        t = LCase$(SafeStr(ws.Cells(i, cJob).Value))
+        easyHit = False
+        hardHit = False
+        For Each w In hardWords
+            If InStr(1, t, CStr(w), vbTextCompare) > 0 Then
+                hardHit = True
+                Exit For
+            End If
+        Next w
+        If Not hardHit Then
+            For Each w In easyWords
+                If InStr(1, t, CStr(w), vbTextCompare) > 0 Then
+                    easyHit = True
+                    Exit For
+                End If
+            Next w
+        End If
+        If easyHit And Not hardHit And Len(t) <= 200 Then
+            ws.Cells(i, cJob).Interior.Color = RGB(198, 239, 206)
+            marked = marked + 1
+        End If
+    Next i
+
+    If Not quiet Then
+        MsgBox "Marked " & marked & " easy jobs in GREEN (quick one-visit jobs)." & vbCrLf & _
+               "Filter the column by colour to shortlist them for calling.", _
+               vbInformation, "Mark easy jobs"
+    End If
+    Exit Sub
+
+fail:
+    TraceLog "MARK EASY FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Mark easy jobs"
+    End If
+End Sub
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
