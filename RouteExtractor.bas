@@ -2328,6 +2328,57 @@ fail:
     End If
 End Sub
 
+Public Sub M11_SetCallStatus()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim cStat As Long
+    cStat = FindCol(ws, "STATUS")
+    If cStat = 0 Then
+        MsgBox "No 'STATUS' column on this sheet." & vbCrLf & _
+               "Run this on the route sheet created by M1_ExtractRouteSheet.", _
+               vbExclamation, "Call status"
+        Exit Sub
+    End If
+
+    ' editable status list - add your own after a comma
+    Dim opts As String
+    opts = InputBox("STATUS options (comma separated - add your own after a comma):", _
+                    "Call status", "Fail, Pass, Voicemail, Not home, Blank")
+    If StrPtr(opts) = 0 Then Exit Sub
+    opts = Trim$(opts)
+    If Len(opts) = 0 Then Exit Sub
+
+    Dim choice As String
+    choice = InputBox("Which status? (pick one from: " & opts & ")", "Call status", "Pass")
+    If StrPtr(choice) = 0 Then Exit Sub
+    choice = Trim$(choice)
+    If Len(choice) = 0 Then Exit Sub
+
+    ' apply to every selected STATUS cell (select the cell(s) first)
+    Dim sel As Range
+    Set sel = Selection
+    Dim cell As Range
+    Dim applied As Long
+    For Each cell In sel
+        If cell.Column = cStat And cell.Row >= 2 Then
+            If StrComp(choice, "Blank", vbTextCompare) = 0 Then
+                cell.Value = ""
+            Else
+                cell.Value = choice
+            End If
+            applied = applied + 1
+        End If
+    Next cell
+    If applied = 0 Then
+        MsgBox "No STATUS cells selected - click the job's STATUS cell first, then run M11 again.", _
+               vbExclamation, "Call status"
+    Else
+        MsgBox "Set " & applied & " cell(s) to """ & choice & """.", vbInformation, "Call status"
+    End If
+End Sub
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
