@@ -2265,9 +2265,10 @@ Private Sub MarkEasyJobsCore(ByVal ws As Worksheet, Optional ByVal quiet As Bool
     ' Miguel's shortlist rule: quick one-visit jobs (taps, lights,
     ' locks, handles, small leaks...) vs complex/urgent ones
     Dim easyWords As Variant
-    easyWords = Array("tap", "taps", "tapware", "washer", "washers", "dripping", "drips", "spout", _
-                      "leaking", "leak", "lock", "locks", "latch", "handle", "hinge", "hinges", _
-                      "gate", "shower head", "flush", "button", "window", "windows", "cupboard", _
+    easyWords = Array("tap", "taps", "tapware", "water tap", "washer", "washers", "dripping", _
+                      "drips", "spout", "leaking", "leak", "lock", "locks", "latch", "handle", _
+                      "hinge", "hinges", "gate", "back yard", "front yard", "rear yard", _
+                      "shower head", "flush", "button", "window", "windows", "cupboard", _
                       "pantry", "rehang", "realign", "cistern", "plug", "light fitting", _
                       "light switch", "screen door")
     Dim hardWords As Variant
