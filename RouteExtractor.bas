@@ -2342,13 +2342,16 @@ Public Sub M11_SetCallStatus()
         Exit Sub
     End If
 
-    ' editable status list - add your own after a comma
+    ' the status list is PERMANENT - edits in this dialog are saved
+    ' and appear next time (stored per user in Windows settings)
     Dim opts As String
-    opts = InputBox("STATUS options (comma separated - add your own after a comma):", _
-                    "Call status", "Fail, Pass, Voicemail, Not home, Blank")
+    opts = GetSetting("RouteExtractor", "Statuses", "List", "Fail, Pass, Voicemail, Not home, Blank")
+    opts = InputBox("STATUS options (comma separated - your edits are remembered):", _
+                    "Call status", opts)
     If StrPtr(opts) = 0 Then Exit Sub
     opts = Trim$(opts)
     If Len(opts) = 0 Then Exit Sub
+    SaveSetting "RouteExtractor", "Statuses", "List", opts
 
     Dim choice As String
     choice = InputBox("Which status? (pick one from: " & opts & ")", "Call status", "Pass")
