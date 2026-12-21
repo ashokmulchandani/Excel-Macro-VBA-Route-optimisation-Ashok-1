@@ -334,6 +334,37 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     wsOut.Range("D2:D" & n + 1).WrapText = True
     wsOut.Range("R2:R" & n + 1).WrapText = True
 
+    ' --- colour each street's address cells with a unique cycling colour ---
+    Dim streetDict As Object
+    Set streetDict = CreateObject("Scripting.Dictionary")
+    Dim stColours(1 To 10) As Long
+    stColours(1) = RGB(198, 239, 206)
+    stColours(2) = RGB(189, 215, 238)
+    stColours(3) = RGB(255, 235, 156)
+    stColours(4) = RGB(252, 213, 180)
+    stColours(5) = RGB(217, 206, 241)
+    stColours(6) = RGB(255, 199, 206)
+    stColours(7) = RGB(189, 238, 238)
+    stColours(8) = RGB(226, 239, 218)
+    stColours(9) = RGB(242, 220, 219)
+    stColours(10) = RGB(227, 227, 227)
+    Dim streetIdx As Long
+    streetIdx = 0
+    Dim si As Long
+    Dim addrS2 As String, streetS2 As String, numD2 As Double, unitK2 As String
+    For si = 1 To n
+        addrS2 = SafeStr(wsOut.Cells(si + 1, 4).Value2)
+        ParseAddress addrS2, streetS2, numD2, unitK2
+        If Len(streetS2) = 0 Then streetS2 = "OTHER"
+        If Not streetDict.Exists(streetS2) Then
+            streetIdx = streetIdx + 1
+            If streetIdx > 10 Then streetIdx = 1
+            streetDict.Add streetS2, streetIdx
+        End If
+        wsOut.Cells(si + 1, 4).Interior.Color = stColours(streetDict.Item(streetS2))
+    Next si
+    TraceLog "street colours done"
+
     ' duplicate addresses highlighted red - applied to the Address (Maps)
     ' column (R) so the Gemini paste over A:L can never wipe it out
     Dim dupRng As Range
