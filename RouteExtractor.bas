@@ -2270,10 +2270,10 @@ Private Sub MarkEasyJobsCore(ByVal ws As Worksheet, Optional ByVal quiet As Bool
                       "hinge", "hinges", "gate", "back yard", "front yard", "rear yard", _
                       "shower head", "flush", "button", "window", "windows", "cupboard", _
                       "pantry", "rehang", "realign", "cistern", "plug", "light fitting", _
-                      "light switch", "screen door")
+                      "light switch", "door light", "light", "screen door")
     Dim hardWords As Variant
     hardWords = Array("fuse", "spark", "burnt", "burning", "mould", "mold", "carpet", "rot", _
-                      "trip hazard", "pas", "gain entry", "locksmith", "recall", "excavate", _
+                      "trip hazard", "pas", "gain entry", "locksmith", "excavate", _
                       "underground", "hws", "hot water", "air con", "fence", "roof", "ceiling", _
                       "structural", "cracked", "sharp", "risk", "disabled", "safety", "asbestos", _
                       "sliding door", "blocked", "block", "mains", "short circuit", "floor", _
@@ -2345,7 +2345,8 @@ Public Sub M11_SetCallStatus()
     ' the status list is PERMANENT - edits in this dialog are saved
     ' and appear next time (stored per user in Windows settings)
     Dim opts As String
-    opts = GetSetting("RouteExtractor", "Statuses", "List", "Fail, Pass, Voicemail, Not home, Blank")
+    opts = GetSetting("RouteExtractor", "Statuses", "List", _
+                      "Fail, Pass, Voicemail, Not Home, Blank, Booked, Already Checked, Call Not Connecting, WIP")
     opts = InputBox("STATUS options (comma separated - your edits are remembered):", _
                     "Call status", opts)
     If StrPtr(opts) = 0 Then Exit Sub
