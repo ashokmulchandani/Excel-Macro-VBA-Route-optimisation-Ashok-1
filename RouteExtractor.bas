@@ -371,6 +371,7 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
             streetDict.Add streetS2, streetIdx
         End If
         wsOut.Cells(si + 1, 4).Interior.Color = stColours(streetDict.Item(streetS2))
+        wsOut.Cells(si + 1, 19).Interior.Color = stColours(streetDict.Item(streetS2))
     Next si
     TraceLog "street colours done"
 
