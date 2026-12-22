@@ -2485,6 +2485,74 @@ Private Function NormalizePhone(ByVal s As String) As String
     End If
 End Function
 
+Public Sub M13_FixWorkOrders()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+    FixWorkOrdersCore ws, False
+End Sub
+
+Private Sub FixWorkOrdersCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    Dim cOrd As Long
+    cOrd = FindCol(ws, "Order Number")
+    If cOrd = 0 Then
+        WarnOrRaise quiet, "No 'Order Number' column on this sheet.", "Fix work orders"
+        Exit Sub
+    End If
+    Dim lastRow As Long
+    lastRow = ws.Cells(ws.Rows.Count, cOrd).End(xlUp).Row
+    If lastRow < 2 Then Exit Sub
+
+    ' force every work-order cell to TEXT so the leading zero
+    ' survives click-and-copy (numeric cells from a paste lose it)
+    Dim i As Long
+    Dim v As Variant
+    Dim s As String
+    Dim digits As String
+    Dim fixed As Long
+    For i = 2 To lastRow
+        v = ws.Cells(i, cOrd).Value2
+        s = Trim$(SafeStr(v))
+        If Len(s) > 0 Then
+            If IsNumeric(s) Then
+                digits = s
+                If InStr(digits, ".") > 0 Then digits = Left$(digits, InStr(digits, ".") - 1)
+                Do While Len(digits) < 8
+                    digits = "0" & digits
+                Loop
+                ws.Cells(i, cOrd).Value = "'" & digits
+                fixed = fixed + 1
+            ElseIf StrComp(s, SafeStr(ws.Cells(i, cOrd).Value), vbTextCompare) <> 0 Or ws.Cells(i, cOrd).NumberFormat <> "@" Then
+                ws.Cells(i, cOrd).Value = "'" & s
+                fixed = fixed + 1
+            End If
+        End If
+    Next i
+
+    ' freeze the header row AND the columns through the work-order column
+    On Error Resume Next
+    ws.Activate
+    ws.Cells(2, cOrd + 1).Select
+    ActiveWindow.FreezePanes = True
+    ws.Cells(1, 1).Select
+    On Error GoTo fail
+
+    If Not quiet Then
+        MsgBox "Fixed " & fixed & " work-order cells to text (zeros preserved on copy)." & vbCrLf & _
+               "The work-order column is now frozen in view.", vbInformation, "Fix work orders"
+    End If
+    Exit Sub
+
+fail:
+    TraceLog "FIX WORKORDERS FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Fix work orders"
+    End If
+End Sub
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
