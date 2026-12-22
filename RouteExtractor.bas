@@ -2146,26 +2146,66 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
             End If
         Next rr
         logLast = logWs.Cells(logWs.Rows.Count, 1).End(xlUp).Row
-        Dim srcRng As Range
-        Set srcRng = ws.Range(ws.Cells(2, 1), ws.Cells(lastRow, lastCol))
-        srcRng.Copy
-        logWs.Cells(logLast + 1, 2).PasteSpecial xlPasteAll
-        Application.CutCopyMode = False
+
+        ' map by header name so sheets with different column counts
+        ' merge cleanly - new columns are appended, missing ones stay
+        ' empty for the new rows
+        Dim hdrDict As Object
+        Set hdrDict = CreateObject("Scripting.Dictionary")
+        Dim mLastCol As Long
+        mLastCol = logWs.Cells(1, logWs.Columns.Count).End(xlToLeft).Column
+        Dim mc As Long
+        Dim hS As String
+        For mc = 2 To mLastCol
+            hS = SafeStr(logWs.Cells(1, mc).Value)
+            If Len(hS) > 0 And Not hdrDict.Exists(hS) Then hdrDict.Add hS, mc
+        Next mc
+        Dim colMap() As Long
+        ReDim colMap(1 To lastCol)
+        Dim sc2 As Long
+        For sc2 = 1 To lastCol
+            hS = SafeStr(ws.Cells(1, sc2).Value)
+            If Len(hS) = 0 Then
+                colMap(sc2) = 0
+            ElseIf hdrDict.Exists(hS) Then
+                colMap(sc2) = hdrDict.Item(hS)
+            Else
+                mLastCol = mLastCol + 1
+                logWs.Cells(1, mLastCol).Value = hS
+                logWs.Cells(1, mLastCol).Font.Bold = ws.Cells(1, sc2).Font.Bold
+                logWs.Cells(1, mLastCol).Font.Color = ws.Cells(1, sc2).Font.Color
+                logWs.Cells(1, mLastCol).Interior.Color = ws.Cells(1, sc2).Interior.Color
+                logWs.Cells(1, mLastCol).HorizontalAlignment = xlCenter
+                hdrDict.Add hS, mLastCol
+                colMap(sc2) = mLastCol
+            End If
+        Next sc2
+
         Dim dtVal As Variant
         dtVal = DateSerialFromText(d)
         Dim nRows As Long
         nRows = lastRow - 1
-        Dim k2 As Long
-        For k2 = 1 To nRows
-            logWs.Cells(logLast + k2, 1).Value = dtVal
-        Next k2
-        logLast = logLast + nRows
+        Dim srcV As Variant
+        Dim rr2 As Long
+        For rr2 = 2 To lastRow
+            logLast = logLast + 1
+            logWs.Cells(logLast, 1).Value = dtVal
+            For sc2 = 1 To lastCol
+                If colMap(sc2) > 0 Then
+                    srcV = ws.Cells(rr2, sc2).Value
+                    If VarType(srcV) = vbString Then
+                        logWs.Cells(logLast, colMap(sc2)).Value = "'" & srcV
+                    Else
+                        logWs.Cells(logLast, colMap(sc2)).Value = srcV
+                    End If
+                End If
+            Next sc2
+        Next rr2
         logWs.Range("A2:A" & logLast).NumberFormat = "dd/mm/yyyy"
-        ' preserve source column widths and row heights
-        Dim cw As Long
-        For cw = 1 To lastCol
-            logWs.Columns(cw + 1).ColumnWidth = ws.Columns(cw).ColumnWidth
-        Next cw
+        ' widths per mapped column and row heights
+        For sc2 = 1 To lastCol
+            If colMap(sc2) > 0 Then logWs.Columns(colMap(sc2)).ColumnWidth = ws.Columns(sc2).ColumnWidth
+        Next sc2
         logWs.Rows(1).RowHeight = ws.Rows(1).RowHeight
         Dim rh As Long
         For rh = 1 To nRows
@@ -2175,7 +2215,7 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
             .SortFields.Clear
             .SortFields.Add2 Key:=logWs.Range("A2:A" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
             .SortFields.Add2 Key:=logWs.Range("B2:B" & logLast), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-            .SetRange logWs.Range(logWs.Cells(1, 1), logWs.Cells(logLast, lastCol + 1))
+            .SetRange logWs.Range(logWs.Cells(1, 1), logWs.Cells(logLast, mLastCol))
             .Header = xlYes
             .MatchCase = False
             .Orientation = xlTopToBottom
