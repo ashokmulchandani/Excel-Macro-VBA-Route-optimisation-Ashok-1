@@ -2414,6 +2414,77 @@ Public Sub M11_SetCallStatus()
     End If
 End Sub
 
+Public Sub M12_FixPhones()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+    FixPhonesCore ws, False
+End Sub
+
+Private Sub FixPhonesCore(ByVal ws As Worksheet, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    Dim cPhone As Long, cJob As Long
+    cPhone = FindCol(ws, "Phone")
+    cJob = FindCol(ws, "Task Title / Work Description")
+    If cPhone = 0 Then
+        WarnOrRaise quiet, "No 'Phone' column on this sheet.", "Fix phones"
+        Exit Sub
+    End If
+    Dim lastRow As Long
+    lastRow = ws.Cells(ws.Rows.Count, cPhone).End(xlUp).Row
+    If lastRow < 2 Then Exit Sub
+
+    Dim i As Long
+    Dim num As String
+    Dim fixed As Long
+    For i = 2 To lastRow
+        num = NormalizePhone(SafeStr(ws.Cells(i, cPhone).Value2))
+        If Len(num) = 0 And cJob > 0 Then
+            ' the phone is missing in the column - pull it from the job text
+            num = NormalizePhone(ExtractPhone(SafeStr(ws.Cells(i, cJob).Value)))
+        End If
+        If Len(num) > 0 Then
+            ws.Cells(i, cPhone).Formula = "=HYPERLINK(""tel:" & num & """,""" & num & """)"
+            fixed = fixed + 1
+        End If
+    Next i
+
+    If Not quiet Then
+        MsgBox "Fixed " & fixed & " phone cells into click-to-call links." & vbCrLf & _
+               "Any rows still blank have no phone in the job text either.", _
+               vbInformation, "Fix phones"
+    End If
+    Exit Sub
+
+fail:
+    TraceLog "FIX PHONES FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Fix phones"
+    End If
+End Sub
+
+' Turns messy phone text into a clean 10-digit 04/02 number.
+Private Function NormalizePhone(ByVal s As String) As String
+    NormalizePhone = ""
+    If Len(s) = 0 Then Exit Function
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.Global = True
+    re.Pattern = "\D"
+    Dim out As String
+    out = re.Replace(s, "")
+    ' +61 / 61 country code -> local 0 prefix
+    If Left$(out, 2) = "61" And Len(out) = 11 Then out = "0" & Mid$(out, 3)
+    If Len(out) = 10 And (Left$(out, 2) = "04" Or Left$(out, 2) = "02") Then
+        NormalizePhone = out
+    ElseIf Len(out) = 9 And (Left$(out, 1) = "4" Or Left$(out, 1) = "2") Then
+        ' dropped leading zero (copied from WMS) - restore it
+        NormalizePhone = "0" & out
+    End If
+End Function
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
