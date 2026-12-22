@@ -152,9 +152,9 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     TraceLog "pass1 done, matched=" & n
 
     ' --- second pass: build output array ----------------------------
-    ' cols 1-19 = final output, 20-23 = sort keys (suburb, street, num, unit)
+    ' cols 1-20 = final output, 21-24 = sort keys (suburb, street, num, unit)
     Dim out() As Variant
-    ReDim out(1 To n, 1 To 23)
+    ReDim out(1 To n, 1 To 24)
     Dim r As Long
     Dim streetName As String, streetNum As Double, unitKey As String
     Dim addrS As String, titleS As String, phoneS As String
@@ -195,10 +195,18 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
                 out(r, 17) = phoneS                            ' phone (hyperlink added later)
                 out(r, 18) = addrS                             ' address copy - own Maps link, survives the Gemini paste
                 out(r, 19) = HasIR(titleS)                     ' Inspect & Report / PAS flag
-                out(r, 20) = SafeStr(data(i, cSuburb))
-                out(r, 21) = streetName
-                out(r, 22) = streetNum
-                out(r, 23) = unitKey
+                Dim lhOrd As String
+                lhOrd = ordNo
+                If IsNumeric(lhOrd) Then
+                    Do While Len(lhOrd) < 8
+                        lhOrd = "0" & lhOrd
+                    Loop
+                End If
+                out(r, 20) = lhOrd & " RAPMLHPWI"               ' Lighthouse file name
+                out(r, 21) = SafeStr(data(i, cSuburb))
+                out(r, 22) = streetName
+                out(r, 23) = streetNum
+                out(r, 24) = unitKey
             End If
         End If
     Next i
@@ -214,13 +222,13 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     Set wsOut = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
     wsOut.Name = sheetName
 
-    wsOut.Range("A1:S1").Value = Array("Rank", "Order Number", "Response Type", "Address", "Building Suburb", _
+    wsOut.Range("A1:T1").Value = Array("Rank", "Order Number", "Response Type", "Address", "Building Suburb", _
                                        "Region / Corridor", "Est. Driving Distance (km)", _
                                        "Approx. Distance from Previous Stop", "Est. Drive Time", _
                                        "Straight-Line Distance (km)", "Status", "Task Title / Work Description", _
                                        "Unit", "STATUS", "APPOINTMENT", "Name", "Phone", "Address (Maps)", _
-                                       "Inspect & Report")
-    wsOut.Range("A2").Resize(n, 23).Value = out
+                                       "Inspect & Report", "Lighthouse")
+    wsOut.Range("A2").Resize(n, 24).Value = out
     TraceLog "array written"
 
     ' Force order numbers, response types, units and phones to TEXT
@@ -237,12 +245,12 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     ' --- sort: suburb, street, street number, unit, order number ---
     With wsOut.Sort
         .SortFields.Clear
-        .SortFields.Add2 Key:=wsOut.Range("T2:T" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("U2:U" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("V2:V" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("W2:W" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
+        .SortFields.Add2 Key:=wsOut.Range("X2:X" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
         .SortFields.Add2 Key:=wsOut.Range("B2:B" & n + 1), SortOn:=xlSortOnValues, Order:=xlAscending, DataOption:=xlSortNormal
-        .SetRange wsOut.Range("A1:W" & n + 1)
+        .SetRange wsOut.Range("A1:X" & n + 1)
         .Header = xlYes
         .MatchCase = False
         .Orientation = xlTopToBottom
@@ -275,7 +283,7 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     For i = 2 To n + 1
         wsOut.Cells(i, 1).Value = i - 1
     Next i
-    wsOut.Range("T:W").EntireColumn.Delete
+    wsOut.Range("U:X").EntireColumn.Delete
 
     ' --- formatting (colours match the reference route sheet) ---
     With wsOut.Range("A1:F1")
@@ -300,13 +308,13 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
         .Interior.Color = RGB(255, 255, 0)
         .HorizontalAlignment = xlCenter
     End With
-    With wsOut.Range("P1:S1")
+    With wsOut.Range("P1:T1")
         .Font.Bold = True
         .Font.Color = RGB(255, 255, 255)
         .Interior.Color = RGB(31, 78, 121)
         .HorizontalAlignment = xlCenter
     End With
-    With wsOut.Range("A1:S" & n + 1)
+    With wsOut.Range("A1:T" & n + 1)
         .Borders.LineStyle = xlContinuous
         .Borders.Weight = xlThin
     End With
@@ -329,7 +337,8 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     wsOut.Columns("Q").ColumnWidth = 14
     wsOut.Columns("R").ColumnWidth = 30
     wsOut.Columns("S").ColumnWidth = 12
-    wsOut.Range("A2:S" & n + 1).VerticalAlignment = xlTop
+    wsOut.Columns("T").ColumnWidth = 22
+    wsOut.Range("A2:T" & n + 1).VerticalAlignment = xlTop
     wsOut.Range("L2:L" & n + 1).WrapText = True
     wsOut.Range("D2:D" & n + 1).WrapText = True
     wsOut.Range("R2:R" & n + 1).WrapText = True
@@ -376,7 +385,7 @@ Private Function ExtractRouteCore(ByVal wb As Workbook, ByVal sheetName As Strin
     dupRng.FormatConditions(1).Interior.Color = RGB(255, 199, 206)
     dupRng.FormatConditions(1).StopIfTrue = False
 
-    wsOut.Range("A1:S1").AutoFilter
+    wsOut.Range("A1:T1").AutoFilter
     On Error Resume Next
     wsOut.Activate
     wsOut.Range("A2").Select
