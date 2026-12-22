@@ -2198,6 +2198,11 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
                     Else
                         logWs.Cells(logLast, colMap(sc2)).Value = srcV
                     End If
+                    ' retain the original cell formatting
+                    logWs.Cells(logLast, colMap(sc2)).Interior.Color = ws.Cells(rr2, sc2).Interior.Color
+                    logWs.Cells(logLast, colMap(sc2)).Font.Color = ws.Cells(rr2, sc2).Font.Color
+                    logWs.Cells(logLast, colMap(sc2)).Font.Bold = ws.Cells(rr2, sc2).Font.Bold
+                    logWs.Cells(logLast, colMap(sc2)).NumberFormat = ws.Cells(rr2, sc2).NumberFormat
                 End If
             Next sc2
         Next rr2
