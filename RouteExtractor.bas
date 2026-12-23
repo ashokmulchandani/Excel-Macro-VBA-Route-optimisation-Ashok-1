@@ -2675,6 +2675,25 @@ End Sub
 
 Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Optional ByVal quiet As Boolean = False)
     On Error GoTo fail
+    ' the details must land on the user's ROUTE sheet, never on the
+    ' master log - a master has a Date column, a route sheet does not
+    If FindCol(ws, "Order Number") = 0 Or FindCol(ws, "Date") > 0 Then
+        Dim w3 As Workbook
+        Dim w4 As Worksheet
+        Dim alt As Worksheet
+        Set alt = Nothing
+        For Each w3 In Application.Workbooks
+            For Each w4 In w3.Worksheets
+                If FindCol(w4, "Order Number") > 0 And FindCol(w4, "Date") = 0 Then
+                    Set alt = w4
+                    Exit For
+                End If
+            Next w4
+            If Not alt Is Nothing Then Exit For
+        Next w3
+        If Not alt Is Nothing Then Set ws = alt
+    End If
+
     Dim tOrd As Long, tStat As Long, tAppt As Long, tName As Long, tPhone As Long
     tOrd = FindCol(ws, "Order Number")
     tStat = FindCol(ws, "STATUS")
