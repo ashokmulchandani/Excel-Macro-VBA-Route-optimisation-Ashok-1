@@ -1999,11 +1999,30 @@ Public Sub M9_ExportRouteToMaster()
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
 
+    ' pre-fill the date from the sheet name (e.g. 221226ROUTE -> 22/12/2026)
+    ' so the right date is always used for the right sheet
+    Dim dDefault As String
+    dDefault = Format(Date, "dd/mm/yyyy")
+    Dim sn As String
+    sn = UCase$(ws.Name)
+    If Len(sn) >= 8 Then
+        Dim ddPart As String, mmPart As String, yyPart As String
+        ddPart = Mid$(sn, 1, 2)
+        mmPart = Mid$(sn, 3, 2)
+        yyPart = Mid$(sn, 5, 2)
+        If IsNumeric(ddPart) And IsNumeric(mmPart) And IsNumeric(yyPart) Then
+            On Error Resume Next
+            Dim tmpD As Date
+            tmpD = DateSerial(2000 + CInt(yyPart), CInt(mmPart), CInt(ddPart))
+            If Err.Number = 0 Then dDefault = Format$(tmpD, "dd/mm/yyyy")
+            On Error GoTo 0
+        End If
+    End If
     Dim d As String
-    d = InputBox("Date for this route export (dd/mm/yyyy):", "Route master", Format(Date, "dd/mm/yyyy"))
+    d = InputBox("Date for this route export (dd/mm/yyyy):", "Route master", dDefault)
     If StrPtr(d) = 0 Then Exit Sub
     d = Trim$(d)
-    If Len(d) = 0 Then d = Format(Date, "dd/mm/yyyy")
+    If Len(d) = 0 Then d = dDefault
 
     Dim useExisting As Boolean
     useExisting = (MsgBox("MASTER FILE - what do you want?" & vbCrLf & _
