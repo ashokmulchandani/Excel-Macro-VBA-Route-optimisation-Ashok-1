@@ -2639,13 +2639,28 @@ fail:
     End If
 End Sub
 
+Private Function PhoneMatch(ByVal a As String, ByVal b As String) As Boolean
+    PhoneMatch = False
+    If Len(a) = 0 Or Len(b) = 0 Then Exit Function
+    Dim re As Object
+    Set re = CreateObject("VBScript.RegExp")
+    re.Global = True
+    re.Pattern = "\D"
+    a = re.Replace(a, "")
+    b = re.Replace(b, "")
+    If Len(a) >= 9 And Len(b) >= 9 Then
+        PhoneMatch = (Right$(a, 9) = Right$(b, 9))
+    Else
+        PhoneMatch = (a = b)
+    End If
+End Function
 Public Sub M14_LookupWorkOrder()
     Dim ws As Worksheet
     Set ws = ActiveSheet
     If ws Is Nothing Then Exit Sub
 
     Dim ord As String
-    ord = InputBox("Work order number to look up in the route master:", "Work order lookup")
+    ord = InputBox("Work order number OR phone number to look up in the route master:", "Work order lookup")
     If StrPtr(ord) = 0 Then Exit Sub
     ord = Trim$(ord)
     If Len(ord) = 0 Then Exit Sub
@@ -2718,8 +2733,9 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
     lastR = logWs.Cells(logWs.Rows.Count, mOrd).End(xlUp).Row
     Dim i As Long
     Dim fStat As String, fAppt As String, fName As String, fPhone As String
+    Dim fOrd As String
     Dim fDate As String
-    fStat = "" : fAppt = "" : fName = "" : fPhone = ""
+    fStat = "" : fAppt = "" : fName = "" : fPhone = "" : fOrd = ""
     Dim found As Boolean
     found = False
     For i = lastR To 2 Step -1
@@ -2727,6 +2743,7 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
             If mStat > 0 Then fStat = SafeStr(logWs.Cells(i, mStat).Value2)
             If mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
             If mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
+            If mOrd > 0 Then fOrd = SafeStr(logWs.Cells(i, mOrd).Value2)
             If mPhone > 0 Then fPhone = SafeStr(logWs.Cells(i, mPhone).Value2)
             ' which date did it appear under (Date column, else the sheet name)
             fDate = ""
@@ -2739,7 +2756,28 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
         End If
     Next i
     If Not found Then
-        If Not quiet Then MsgBox "Work order " & ord & " was not found in the route master.", vbExclamation, "Work order lookup"
+        ' try the phone number instead
+        mPhone = FindCol(logWs, "Phone")
+        If mPhone > 0 Then
+            For i = lastR To 2 Step -1
+                If PhoneMatch(SafeStr(logWs.Cells(i, mPhone).Value2), ord) Then
+                    If mOrd > 0 Then fOrd = SafeStr(logWs.Cells(i, mOrd).Value2)
+                    If mStat > 0 Then fStat = SafeStr(logWs.Cells(i, mStat).Value2)
+                    If mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
+                    If mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
+                    fDate = ""
+                    If IsNumeric(logWs.Cells(i, 1).Value2) Then
+                        fDate = Format$(CDate(logWs.Cells(i, 1).Value2), "dd/mm/yyyy")
+                    End If
+                    If Len(fDate) = 0 Then fDate = logWs.Name
+                    found = True
+                    Exit For
+                End If
+            Next i
+        End If
+    End If
+    If Not found Then
+        If Not quiet Then MsgBox "Work order / phone " & ord & " was not found in the route master.", vbExclamation, "Work order lookup"
         Exit Sub
     End If
 
@@ -2749,7 +2787,16 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
     Dim filled As Long
     filled = 0
     For i = 2 To tLast
-        If StrComp(Trim$(SafeStr(ws.Cells(i, tOrd).Value2)), ord, vbTextCompare) = 0 Then
+        Dim rowHit As Boolean
+        rowHit = (StrComp(Trim$(SafeStr(ws.Cells(i, tOrd).Value2)), ord, vbTextCompare) = 0)
+        If Not rowHit And tPhone > 0 Then
+            rowHit = PhoneMatch(SafeStr(ws.Cells(i, tPhone).Value2), ord)
+        End If
+        If rowHit Then
+            If tOrd > 0 And Len(SafeStr(ws.Cells(i, tOrd).Value2)) = 0 And Len(fOrd) > 0 Then
+                ws.Cells(i, tOrd).Value = "'" & fOrd
+                filled = filled + 1
+            End If
             If tStat > 0 And Len(fStat) > 0 Then
                 ws.Cells(i, tStat).Value = fStat
                 filled = filled + 1
@@ -2795,6 +2842,8 @@ fail:
         MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Work order lookup"
     End If
 End Sub
+
+
 
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
