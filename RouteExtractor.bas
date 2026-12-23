@@ -2718,6 +2718,7 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
     lastR = logWs.Cells(logWs.Rows.Count, mOrd).End(xlUp).Row
     Dim i As Long
     Dim fStat As String, fAppt As String, fName As String, fPhone As String
+    Dim fDate As String
     fStat = "" : fAppt = "" : fName = "" : fPhone = ""
     Dim found As Boolean
     found = False
@@ -2727,6 +2728,12 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
             If mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
             If mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
             If mPhone > 0 Then fPhone = SafeStr(logWs.Cells(i, mPhone).Value2)
+            ' which date did it appear under (Date column, else the sheet name)
+            fDate = ""
+            If IsNumeric(logWs.Cells(i, 1).Value2) Then
+                fDate = Format$(CDate(logWs.Cells(i, 1).Value2), "dd/mm/yyyy")
+            End If
+            If Len(fDate) = 0 Then fDate = logWs.Name
             found = True
             Exit For
         End If
@@ -2759,6 +2766,11 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
                 ws.Cells(i, tPhone).Value = fPhone
                 filled = filled + 1
             End If
+            ' note which date this came from in a cell comment
+            On Error Resume Next
+            ws.Cells(i, tOrd).ClearComments
+            ws.Cells(i, tOrd).AddComment "From route log " & fDate
+            On Error GoTo fail
             Exit For
         End If
     Next i
