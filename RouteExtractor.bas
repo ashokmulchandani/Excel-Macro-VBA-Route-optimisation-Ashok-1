@@ -2670,6 +2670,26 @@ Public Sub M14_LookupWorkOrder()
         Loop
     End If
 
+    ' which worksheet should receive the details (active sheet by default)
+    Dim targetName As String
+    targetName = InputBox("Copy the details into which worksheet?", "Work order lookup", ws.Name)
+    If StrPtr(targetName) = 0 Then Exit Sub
+    targetName = Trim$(targetName)
+    If Len(targetName) > 0 Then
+        Dim wT As Workbook
+        Dim wsT As Worksheet
+        Set wsT = Nothing
+        For Each wT In Application.Workbooks
+            On Error Resume Next
+            Set wsT = wT.Worksheets(targetName)
+            On Error GoTo 0
+            If Not wsT Is Nothing Then
+                Set ws = wsT
+                Exit For
+            End If
+        Next wT
+    End If
+
     LookupWorkOrderCore ws, ord, False
 End Sub
 
