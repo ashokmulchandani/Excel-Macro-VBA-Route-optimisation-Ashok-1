@@ -1,171 +1,139 @@
 ================================================================
-HANDOFF - DOWNER Inspections Route Extractor Macro
+HANDOFF - DOWNER Inspections Route Extractor Macros (M1-M14)
 Project folder: C:\Users\ashok\OneDrive\NOblox\DOWNER_Excel_Macro_Project_1
-Updated: 13 Dec 2026 (v4 - Gemini paste-back workflow)
+Updated: 24 Dec 2026
 ================================================================
 
-1. WHAT WAS ASKED
-   - Build an Excel macro to extract data from the sheet
-     "DATA - don't touch" in "Inspections Data 07 Dec 2026.xlsx"
-     into a daily sheet that looks like "261208ROUTE"
-     (the route template in 251202-DEC 2026.xlsx).
-   - Review Miguel's old macros (Exsiting_Macro_from_Miguel_Dec_26).
-   - Explain how the distance-based route ordering works.
-   - Record ALL instructions/rules in a worksheet called "RULE"
-     inside the Inspections Data workbook.
-   - Generate this handoff txt in the same folder.
+1. THE MACROS (module RouteExtractor in PERSONAL.XLSB)
+   M1  ExtractRouteSheet   - builds the daily route sheet from
+       "DATA - don't touch". Prompts: sheet name (ddMMyyROUTE),
+       region (Macarthur / Inner City / Illawarra / ALL), Completed
+       only, Unassigned only (Supervisor Name = NA).
+       Columns A-L match the Gemini export for paste-back (Paste >
+       Values over A1:L). Column M = Lighthouse
+       (<workorder 8 digits> RAPMLHPWI), N Unit, O STATUS (yellow,
+       manual), P APPOINTMENT (yellow, manual), Q Name, R Phone
+       (tel: link), S Address (Maps) (Google Maps link), T Inspect
+       & Report (I&R / PAS flag). Header colours match the
+       Rev1_For_Imp reference (A-J teal 2C5E8A, K-N blue 1F4E79,
+       O-P yellow). Street colours: D and S address cells share a
+       colour per street (10-colour pastel cycle).
+   M2  SortByDistance     - sorts the pasted Gemini list by Est.
+       Driving Distance, renumbers Rank, blanks sink to bottom.
+   M3  AddSORDetails      - SOR Code / Trade / Rate (ex GST) for
+       confident matches only. Contract area prompt (default 12 =
+       Macarthur/Southern Highlands/South Coast; 9 = Inner City).
+   M4  AggressiveSORSearch - best-guess codes into its own
+       Aggressive SOR / Aggressive Trade / Aggressive Rate columns
+       (red = low confidence, hover for alternatives). Never
+       overwrites the conservative SOR columns; rows that already
+       have a SOR code stay empty.
+   M5  DecodeSORColumn    - decodes BOTH code columns (Decoded SOR
+       and Aggressive Decoded) in cheat-sheet style.
+   M6  LogGeminiSummary   - appends the Gemini Suburb_Summary into
+       Suburb_Summary_Master.xlsx. Asks: append (one SUBURB SUMMARY
+       LOG sheet, dated, blue/green day blocks) vs separate sheet
+       per date, then pick an existing master (file dialog) or
+       create a new one.
+   M7  BuildSMS           - WhatsApp Message (wa.me click-to-send)
+       + SMS Text (copyable). Name from the Name column, main issue
+       phrase from the job text (subcontractor -> contractor).
+   M8  PrepAuditSheet     - audit-list prep (replaces Miguel's
+       recorded macros).
+   M9  ExportRouteToMaster - exports the route sheet into
+       Route_Master.xlsx. Asks: append (ROUTE LOG sheet - all dates
+       stacked with a Date column, columns merged BY HEADER so
+       different-day layouts combine, cell colours/formatting
+       retained, same-date re-export replaces) vs a worksheet per
+       date; then pick/create the master. The date dialog pre-fills
+       from the sheet name (221226ROUTE -> 22/12/2026). The master
+       is backed up to Route_Master.xlsx.backup.xlsx before every
+       run.
+   M10 MarkEasyJobs       - green-shortlists the likely easy
+       one-visit jobs (taps, lights, locks, handles, small leaks,
+       yard taps; excludes fuses, mould, rot, PAS/gain entry,
+       recalls no longer excluded, underground, HWS, air con,
+       fences, roofs, blocked drains...). Trained from Miguel's
+       green highlights. Re-run clears previous marks.
+   M11 SetCallStatus      - STATUS column setter. Dialog shows the
+       comma-separated status list (Fail, Pass, Voicemail, Not
+       Home, Blank, Booked, Already Checked, Call Not Connecting,
+       WIP) - edits are saved permanently per user (Windows
+       settings). Applies to the selected STATUS cell(s); Blank
+       clears.
+   M12 FixPhones          - normalises every Phone cell into
+       =HYPERLINK("tel:0xxxxxxxxx","0xxxxxxxxx"). Handles dropped
+       leading zeros, spaces, dashes, +61, and pulls phones from
+       the job text where the column is empty.
+   M13 FixWorkOrders      - forces every Order Number cell to TEXT
+       (leading zero restored to 8 digits, survives copy-paste) and
+       freezes the header row + the work-order column.
+   M14 LookupWorkOrder    - with the route sheet and the route
+       master both open, asks for a work order number, finds its
+       LATEST row in the master (ROUTE LOG or any dated sheet) and
+       fills STATUS, APPOINTMENT, NAME, PHONE into the matching row
+       of the active sheet (non-empty values only).
 
-2. FILES CREATED (in DOWNER_Excel_Macro_Project_1)
-   - RouteExtractor.bas               = the VBA module (~1,730 lines)
-   - Install_RouteExtractor_Macro.vbs = one-time installer into
-     PERSONAL.XLSB (supports /silent flag for automation)
-   - README_ROUTE_EXTRACTOR.md        = usage + install instructions
-   - Handoff_DOWNER_RouteExtractor.txt = this file
+2. DAILY FLOW (numbers = macro order)
+   1. Paste WMS export into M DATA.
+   2. M1 (region, Completed, unassigned).
+   3. Gemini run -> paste sorted list over A1:L (Paste > Values).
+   4. M2 sort; delete the leftover row(s) at the bottom.
+   5. M13 (work orders to text + freeze).
+   6. M3 -> M4 -> M5 (SOR block, area 12 or 9).
+   7. M10 (green easy-job shortlist).
+   8. Call through the list -> M11 to set each STATUS.
+   9. M12 if any phones look broken.
+   10. M7 (WhatsApp/SMS texts).
+   11. M6 summary master + M9 route master.
+   12. Save. M14 anytime for a single lookup.
 
-3. DATA FINDINGS (reverse-engineered from the workbooks)
-   - Source sheet "DATA - don't touch": 39 columns, formula-driven
-     (XLOOKUPs into 'All Insps' and direct refs to 'M DATA').
-     Daily flow: paste WMS export into M DATA -> DATA sheet updates.
-     Regions: Inner City, Illawarra, Macarthur / Southern Highlands.
-     Statuses: Valued, Completed, Paid, Closed, Issued, Claimed,
-               Finalised. Job Type always Priority Repairs.
-     M DATA has the Response Type (10D / 5D / 18D-A ...) - the route
-     sheet now carries it through.
-   - Target "261208ROUTE": 7 columns - Sequence, Order Number,
-     Address, Building Suburb, Approx. Distance from Previous Stop,
-     JOB DESCRIPTION, APPOINTMENT. 110 rows, ALL Macarthur region,
-     ALL Status=Completed (1 row dropped by the planner).
+3. KEY RULES
+   - Never edit "DATA - don't touch"; paste into M DATA only.
+   - Gemini paste covers A1:L only; Paste > Values.
+   - 111 vs 110 rows: order 05134517 (QUEANBEYAN) is dropped by the
+     planner - delete it after the sort.
+   - SOR area 12 = Macarthur / Southern Highlands / South Coast;
+     area 9 = Inner City (Schedule 16 - Contract Areas.pdf).
+   - Macros run on laptop/desktop only - the phone app opens the
+     finished file and uses the clickable links.
+   - Masters live next to the daily workbook or in the machine
+     master folder (OneDrive\DOWNER_Excel_Macro_Project_1 here,
+     OneDrive - Downer\Ashok_Daily_Run_Downer_1 on the work
+     machine). SOR catalogues are found automatically in
+     Downer_Ashok_RAPM_COntact.
 
-4. SORT RULE (verified against the real 261208ROUTE)
-   1. Suburb (A-Z), 2. Street name (A-Z), 3. Street number (numeric),
-   4. Unit (text - so 18/81 HAROLD sorts before 3/81 HAROLD, matching
-      the original), 5. Order number (tie-break).
-   Result: 24 of 27 suburb blocks match the real route order EXACTLY.
-   The 3 exceptions are manual planner tweaks: BRADBURY block
-   reordered, NAROOMA block reversed, QUEANBEYAN row 05134517 dropped.
+4. GOTCHAS
+   - A stale PERSONAL.XLSB.bak in XLSTART (opened by accident) can
+     shadow the real macros with old broken code - it was moved out
+     (archived as PERSONAL_OLD_backup_21Dec2026.xlsb). If Alt+F8
+     ever shows old macro names or errors, close ALL Excel windows
+     fully and reopen once.
+   - Close the master files before M6/M9 if they are open on
+     screen (the macros warn on read-only).
+   - Route_Master.xlsx.backup.xlsx is refreshed before every M9
+     run - rename it back to restore the previous log.
 
-5. HOW THE DISTANCE SORTING WORKS (the user's question)
-   - The route sheet is a greedy "nearest neighbour" chain:
-     the planner starts from a base point (e.g. Glenmore Park - the
-     planner's base/depot; Waitara NSW was mentioned as an
-     alternative start).
-   - First stop = the job nearest to the start point.
-   - Every next stop = the job nearest to the PREVIOUS stop.
-   - Distance column = APPROXIMATE DRIVING km from the previous stop
-     (from Google Maps), written as rough buckets: "~32 km",
-     "~1-3 km", "<1 km", "0 km" (same building).
-   - The user now produces this with GEMINI: they feed the jobs to
-     Gemini and get back a sorted export with stop-to-stop distances
-     (Rev3_Glenmore_Park_Work_Orders_Suburb_Summary_Dated.xlsx has
-     two sheets: Sorted_Work_Orders + Suburb_Summary).
+5. FILES
+   - RouteExtractor.bas - the macro module (~3,085 lines).
+   - Install_RouteExtractor_Macro.vbs - one-click installer
+     (portable, no hardcoded user paths).
+   - RouteExtractor_Dormant_AutoRoute.bas - parked old auto-route
+     engine (geocoding/routing), kept for future use.
+   - README_ROUTE_EXTRACTOR.md - usage guide.
+   - Steps_RouteExtractor_Workflow.xlsx - steps workbook.
+   - RouteExtractor_Macro_Package.zip - handover package (bas,
+     installer, README, steps workbook, acronym cheat sheet - no
+     SOR catalogues).
+   - Git: github.com/ashokmulchandani/Excel-Macro-VBA-Route-
+     optimisation-Ashok-1 (branch main).
 
-6. THE MACROS (module RouteExtractor in PERSONAL.XLSB) - v4
-   - ExtractRouteSheet (macro 1): prompts (sheet name default
-     ddMMyyROUTE, region, Completed-only) then creates/refreshes the
-     route sheet sorted per rule 4. COLUMNS A-L MATCH THE GEMINI
-     EXPORT EXACTLY so the user's copy-paste lands correctly:
-       Rank | Order Number | Response Type | Address | Building
-       Suburb | Region / Corridor | Est. Driving Distance (km) |
-       Approx. Distance from Previous Stop | Est. Drive Time |
-       Straight-Line Distance (km) | Status | Task Title / Work
-       Description
-     Extras M-Q: Unit | Name | Phone | Inspect & Report | APPOINTMENT.
-     Distances G/H/I/J stay blank - the user pastes the sorted Gemini
-     list back over A1:L (Paste > Values). Never touches source
-     sheets. Refreshes the sheet if the name exists. ~1 second.
-   - AddSORDetails (macro 2): run ON the route sheet. Prompts for the
-     contract area (default 12), then keyword-matches every job
-     description against the SoR catalogue (DOWNER_SOR_Codes folder)
-     and appends: SOR Code | Trade | Rate (ex GST) | ? (uncertain
-     match flag; runner-up alternatives stored as cell comments).
-   - LogGeminiSummary (macro 3): prompts to pick the Gemini export,
-     appends its Suburb_Summary rows into the cumulative
-     "SUBURB SUMMARY LOG" sheet in the workbook (Date, Day, Route
-     Stop #, Building Suburb, Region / Corridor, Avg Driving
-     Distance, Total Work Orders, 24H Urgent, 5D Priority,
-     10D / 18D-A Routine). Rows stack daily, sorted by date, skip
-     rows already logged - ready for a pivot table. The user can
-     also paste the summary rows manually (headers match exactly).
-   - PrepAuditSheet: parameterised replacement for Miguel's six
-     recorded macros (they were day-specific - hardcoded sheet names
-     like 260615 and fixed row counts, so they break on new days).
-     Inserts NOTES/SORT before Alert, sorts suburb->street->number
-     (PRN as extra key), highlights duplicate Order_Number/Address/
-     Task Title, borders, autofilter, frozen header. Works on the
-     active sheet, any name, any row count.
-   - Auto-route/geocoding code is dormant: the user chose manual
-     Gemini copy-paste ("we will worry about gemini automatic copy
-     paste later, i will copy paste manually"). The old AutoRoute /
-     LoadGemini / GeoCodeCached / DriveKm procedures remain in the
-     module but nothing calls them.
-
-7. INSTALL STATUS
-   - Module installed into PERSONAL.XLSB
-     (AppData\Roaming\Microsoft\Excel\XLSTART).
-   - Required user setting: "Trust access to the VBA project object
-     model" (File > Options > Trust Center > Trust Center Settings >
-     Macro Settings) - user enabled this.
-   - The installer removes any old RouteExtractor modules first, so
-     re-running Install_RouteExtractor_Macro.vbs updates cleanly.
-
-8. KNOWN GOTCHAS DISCOVERED DURING INSTALL
-   - Excel started via COM automation does NOT auto-load XLSTART
-     workbooks, so test scripts must open PERSONAL.XLSB explicitly.
-   - Excel automation must set AutomationSecurity=1
-     (msoAutomationSecurityLow) before opening macro workbooks.
-   - Documents folder is OneDrive-redirected
-     (C:\Users\ashok\OneDrive\Documents) - Excel's default file path
-     points there; PERSONAL.XLSB itself lives in AppData XLSTART.
-   - VBScript regexes: IgnoreCase=True also makes [A-Z]/[a-z]
-     character classes case-insensitive - the name extractor now runs
-     with IgnoreCase=False and case-explicit keywords.
-   - VBScript automation: bare property statements like
-     xl.Workbooks.Count ALWAYS error - must assign to a variable.
-   - VBA: a missing End If inside a procedure is only detected when
-     the procedure first RUNS (compile-on-demand) - it surfaces as
-     "Compile error" when Application.Run is used from automation.
-   - Modal MsgBox calls inside quiet/tested code paths hang invisible
-     Excel forever - all quiet-mode paths now raise errors instead.
-
-9. TEST RESULTS (v4.2, 13 Dec 2026 - all three macros verified)
-   End-to-end test on a copy of the workbook (invisible Excel):
-   - ExtractRouteCore (Macarthur, Completed only) -> 111 rows in
-     0.4 s, 0 errors. Headers = Rank | Order Number | Response Type
-     | Address | ... | Task Title / Work Description | Unit | Name |
-     Phone | Address (Maps) | Inspect & Report | APPOINTMENT.
-   - AddSORCore (area 12) -> compiles and runs clean: 63 of 111 jobs
-     matched to SOR codes in ~4 s (rest left blank for manual
-     choice). BUG FIXED 13 Dec: BuildKeywords sized its keyword
-     array for the word count but each word can add singular and
-     gerund folds (3x) - wordy job descriptions overflowed the array
-     ("Subscript out of range"). Now sized 3x. Also rebuilt
-     AddSORCore clean-room (all-new variable names) to clear a
-     compile error in the old catalogue-load block.
-   - LogGeminiCore -> 27 suburb rows appended to SUBURB SUMMARY LOG
-     (Date, Day, Route Stop #, Building Suburb, Region / Corridor),
-     sorted, pivot-ready, duplicate day+suburb rows skipped.
-   - SortByDistance -> sorts by Est. Driving Distance ascending,
-     renumbers Rank, blanks sink to the bottom.
-   - Name extraction correct ("Sam", "Ronald",
-     "RICHARD WALTER JENSEN"); phone/address hyperlinks in place;
-     duplicate-address highlighting on the Address (Maps) column so
-     the Gemini paste cannot wipe it; IAR + "Inspect and Report"
-     both flag column Q.
-
-10. NEXT STEPS / IDEAS
-    - (DONE v4) Gemini-compatible columns + manual paste-back + SOR +
-      suburb summary log - the user's chosen workflow.
-    - (OFFERED) Suburb summary pivot example.
-    - (LATER, if wanted) Automatic Gemini import: read the
-      Rev3_*.xlsx Sorted_Work_Orders sheet and paste it into the
-      route sheet in one click (the dormant LoadGemini can be
-      revived for this).
-    - (LATER, if wanted) Auto-route chain (v2 style) from a start
-      suburb - code dormant in the module.
-    - (LATER) Caller-ID popup needs a separate phone-system helper
-      app - not possible in Excel alone.
-
-11. RULE SHEET
-    - A "RULE" worksheet in the Inspections Data workbook records all
-      the rules from this project (source, filters, sort, distance
-      rule, prep rule, macro location, safety rules) - updated for v4.
+6. TEST NOTES (24 Dec 2026)
+   - M1: 211 rows with the NA filter (18 Dec data), Lighthouse
+     column filled "05153976 RAPMLHPWI", street colours on D and S,
+     reference header colours verified.
+   - M9: three dates appended -> 360 rows, none lost; header-mapped
+     merge verified across different layouts; yellow STATUS cells
+     (13/13) and green easy-job marks carried into the master.
+   - M12: all six phone messes fixed; M13: zeros restored and
+     frozen; M14: lookup fills STATUS/APPOINTMENT/NAME/PHONE.
