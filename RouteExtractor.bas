@@ -2608,6 +2608,151 @@ fail:
     End If
 End Sub
 
+Public Sub M14_LookupWorkOrder()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim ord As String
+    ord = InputBox("Work order number to look up in the route master:", "Work order lookup")
+    If StrPtr(ord) = 0 Then Exit Sub
+    ord = Trim$(ord)
+    If Len(ord) = 0 Then Exit Sub
+    If IsNumeric(ord) Then
+        Do While Len(ord) < 8
+            ord = "0" & ord
+        Loop
+    End If
+
+    LookupWorkOrderCore ws, ord, False
+End Sub
+
+Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    Dim tOrd As Long, tStat As Long, tAppt As Long, tName As Long, tPhone As Long
+    tOrd = FindCol(ws, "Order Number")
+    tStat = FindCol(ws, "STATUS")
+    tAppt = FindCol(ws, "APPOINTMENT")
+    tName = FindCol(ws, "Name")
+    tPhone = FindCol(ws, "Phone")
+    If tOrd = 0 Then
+        WarnOrRaise quiet, "This does not look like a route sheet (no 'Order Number' column).", "Work order lookup"
+        Exit Sub
+    End If
+
+    ' find the route master among the open workbooks (ROUTE LOG first,
+    ' then any other sheet with an Order Number + STATUS header)
+    Dim w As Workbook
+    Dim logWs As Worksheet
+    Set logWs = Nothing
+    For Each w In Application.Workbooks
+        On Error Resume Next
+        Set logWs = w.Worksheets("ROUTE LOG")
+        On Error GoTo fail
+        If Not logWs Is Nothing Then Exit For
+    Next w
+    If logWs Is Nothing Then
+        Dim w2 As Worksheet
+        For Each w In Application.Workbooks
+            For Each w2 In w.Worksheets
+                If Not (w2 Is ws) Then
+                    If FindCol(w2, "Order Number") > 0 And FindCol(w2, "STATUS") > 0 Then
+                        Set logWs = w2
+                        Exit For
+                    End If
+                End If
+            Next w2
+            If Not logWs Is Nothing Then Exit For
+        Next w
+    End If
+    If logWs Is Nothing Then
+        WarnOrRaise quiet, "No open route master found (ROUTE LOG sheet)." & vbCrLf & _
+                    "Open the route master file and run again.", "Work order lookup"
+        Exit Sub
+    End If
+
+    Dim mOrd As Long, mStat As Long, mAppt As Long, mName As Long, mPhone As Long
+    mOrd = FindCol(logWs, "Order Number")
+    mStat = FindCol(logWs, "STATUS")
+    mAppt = FindCol(logWs, "APPOINTMENT")
+    mName = FindCol(logWs, "Name")
+    mPhone = FindCol(logWs, "Phone")
+    If mOrd = 0 Then
+        WarnOrRaise quiet, "The master sheet has no 'Order Number' column.", "Work order lookup"
+        Exit Sub
+    End If
+
+    ' latest row with this order number
+    Dim lastR As Long
+    lastR = logWs.Cells(logWs.Rows.Count, mOrd).End(xlUp).Row
+    Dim i As Long
+    Dim fStat As String, fAppt As String, fName As String, fPhone As String
+    fStat = "" : fAppt = "" : fName = "" : fPhone = ""
+    Dim found As Boolean
+    found = False
+    For i = lastR To 2 Step -1
+        If StrComp(Trim$(SafeStr(logWs.Cells(i, mOrd).Value2)), ord, vbTextCompare) = 0 Then
+            If mStat > 0 Then fStat = SafeStr(logWs.Cells(i, mStat).Value2)
+            If mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
+            If mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
+            If mPhone > 0 Then fPhone = SafeStr(logWs.Cells(i, mPhone).Value2)
+            found = True
+            Exit For
+        End If
+    Next i
+    If Not found Then
+        If Not quiet Then MsgBox "Work order " & ord & " was not found in the route master.", vbExclamation, "Work order lookup"
+        Exit Sub
+    End If
+
+    ' fill the matching row in the active route sheet (non-empty only)
+    Dim tLast As Long
+    tLast = ws.Cells(ws.Rows.Count, tOrd).End(xlUp).Row
+    Dim filled As Long
+    filled = 0
+    For i = 2 To tLast
+        If StrComp(Trim$(SafeStr(ws.Cells(i, tOrd).Value2)), ord, vbTextCompare) = 0 Then
+            If tStat > 0 And Len(fStat) > 0 Then
+                ws.Cells(i, tStat).Value = fStat
+                filled = filled + 1
+            End If
+            If tAppt > 0 And Len(fAppt) > 0 Then
+                ws.Cells(i, tAppt).Value = fAppt
+                filled = filled + 1
+            End If
+            If tName > 0 And Len(fName) > 0 Then
+                ws.Cells(i, tName).Value = fName
+                filled = filled + 1
+            End If
+            If tPhone > 0 And Len(fPhone) > 0 Then
+                ws.Cells(i, tPhone).Value = fPhone
+                filled = filled + 1
+            End If
+            Exit For
+        End If
+    Next i
+
+    If filled = 0 Then
+        If Not quiet Then MsgBox "Order " & ord & " is in the master but not on this sheet.", vbExclamation, "Work order lookup"
+    Else
+        If Not quiet Then
+            MsgBox "Filled " & filled & " cell(s) for order " & ord & ":" & vbCrLf & _
+                   "STATUS: " & fStat & vbCrLf & "APPOINTMENT: " & fAppt & vbCrLf & _
+                   "NAME: " & fName & vbCrLf & "PHONE: " & fPhone, _
+                   vbInformation, "Work order lookup"
+        End If
+    End If
+    Exit Sub
+
+fail:
+    TraceLog "LOOKUP FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Work order lookup"
+    End If
+End Sub
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
