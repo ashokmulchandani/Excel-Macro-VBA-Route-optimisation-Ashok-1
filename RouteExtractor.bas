@@ -2111,6 +2111,12 @@ Private Sub ExportRouteToMasterCore(ByVal ws As Worksheet, ByVal d As String, Op
             End If
         End If
     End If
+    ' safety net: back up the master before touching it
+    If fso.FileExists(masterPath) Then
+        On Error Resume Next
+        fso.CopyFile masterPath, masterPath & ".backup.xlsx", True
+        On Error GoTo fail
+    End If
     TraceLog "route master file: " & masterPath
     Dim mWb As Workbook
     Dim created As Boolean
