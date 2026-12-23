@@ -3066,6 +3066,14 @@ End Function
 
 Private Function FindCol(ws As Worksheet, ByVal hdr As String) As Long
     Dim c As Long
+    ' exact (case-sensitive) match first - "STATUS" must not hit "Status"
+    For c = 1 To 60
+        If StrComp(Trim$(CStr(ws.Cells(1, c).Value2)), hdr, vbBinaryCompare) = 0 Then
+            FindCol = c
+            Exit Function
+        End If
+    Next c
+    ' case-insensitive fallback
     For c = 1 To 60
         If StrComp(Trim$(CStr(ws.Cells(1, c).Value2)), hdr, vbTextCompare) = 0 Then
             FindCol = c
