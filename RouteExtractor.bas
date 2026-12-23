@@ -2779,19 +2779,19 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
     found = False
     For i = lastR To 2 Step -1
         If StrComp(Trim$(SafeStr(logWs.Cells(i, mOrd).Value2)), ord, vbTextCompare) = 0 Then
-            If mStat > 0 Then fStat = SafeStr(logWs.Cells(i, mStat).Value2)
-            If mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
-            If mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
-            If mOrd > 0 Then fOrd = SafeStr(logWs.Cells(i, mOrd).Value2)
-            If mPhone > 0 Then fPhone = SafeStr(logWs.Cells(i, mPhone).Value2)
-            ' which date did it appear under (Date column, else the sheet name)
-            fDate = ""
-            If IsNumeric(logWs.Cells(i, 1).Value2) Then
-                fDate = Format$(CDate(logWs.Cells(i, 1).Value2), "dd/mm/yyyy")
-            End If
-            If Len(fDate) = 0 Then fDate = logWs.Name
             found = True
-            Exit For
+            ' newest non-empty value per field (older days fill the gaps)
+            If Len(fOrd) = 0 And mOrd > 0 Then fOrd = SafeStr(logWs.Cells(i, mOrd).Value2)
+            If Len(fStat) = 0 And mStat > 0 Then fStat = SafeStr(logWs.Cells(i, mStat).Value2)
+            If Len(fAppt) = 0 And mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
+            If Len(fName) = 0 And mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
+            If Len(fPhone) = 0 And mPhone > 0 Then fPhone = SafeStr(logWs.Cells(i, mPhone).Value2)
+            If Len(fDate) = 0 Then
+                If IsNumeric(logWs.Cells(i, 1).Value2) Then
+                    fDate = Format$(CDate(logWs.Cells(i, 1).Value2), "dd/mm/yyyy")
+                End If
+                If Len(fDate) = 0 Then fDate = logWs.Name
+            End If
         End If
     Next i
     If Not found Then
@@ -2800,17 +2800,17 @@ Private Sub LookupWorkOrderCore(ByVal ws As Worksheet, ByVal ord As String, Opti
         If mPhone > 0 Then
             For i = lastR To 2 Step -1
                 If PhoneMatch(SafeStr(logWs.Cells(i, mPhone).Value2), ord) Then
-                    If mOrd > 0 Then fOrd = SafeStr(logWs.Cells(i, mOrd).Value2)
-                    If mStat > 0 Then fStat = SafeStr(logWs.Cells(i, mStat).Value2)
-                    If mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
-                    If mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
-                    fDate = ""
-                    If IsNumeric(logWs.Cells(i, 1).Value2) Then
-                        fDate = Format$(CDate(logWs.Cells(i, 1).Value2), "dd/mm/yyyy")
-                    End If
-                    If Len(fDate) = 0 Then fDate = logWs.Name
                     found = True
-                    Exit For
+                    If Len(fOrd) = 0 And mOrd > 0 Then fOrd = SafeStr(logWs.Cells(i, mOrd).Value2)
+                    If Len(fStat) = 0 And mStat > 0 Then fStat = SafeStr(logWs.Cells(i, mStat).Value2)
+                    If Len(fAppt) = 0 And mAppt > 0 Then fAppt = SafeStr(logWs.Cells(i, mAppt).Value2)
+                    If Len(fName) = 0 And mName > 0 Then fName = SafeStr(logWs.Cells(i, mName).Value2)
+                    If Len(fDate) = 0 Then
+                        If IsNumeric(logWs.Cells(i, 1).Value2) Then
+                            fDate = Format$(CDate(logWs.Cells(i, 1).Value2), "dd/mm/yyyy")
+                        End If
+                        If Len(fDate) = 0 Then fDate = logWs.Name
+                    End If
                 End If
             Next i
         End If
