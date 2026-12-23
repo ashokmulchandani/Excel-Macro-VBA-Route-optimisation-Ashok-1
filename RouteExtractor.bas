@@ -938,6 +938,12 @@ Private Function LogGeminiCore(ByVal wb As Workbook, ByVal gemFile As String, _
     Else
         masterPath = wb.Path & "\Suburb_Summary_Master.xlsx"
     End If
+    ' safety net: back up the summary master before touching it
+    If fso.FileExists(masterPath) Then
+        On Error Resume Next
+        fso.CopyFile masterPath, masterPath & ".backup.xlsx", True
+        On Error GoTo fail
+    End If
     TraceLog "summary master: " & masterPath
     Dim mWb As Workbook
     Dim createdMaster As Boolean
