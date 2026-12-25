@@ -2918,7 +2918,7 @@ Public Sub M16_EmailWorkOrder()
                 Next i
                 If i <= lr Then Exit For
             End If
-        Next w
+        Next s
         If Not s Is Nothing And i <= lr Then Exit For
     Next w
     If s Is Nothing Or i > lr Then
