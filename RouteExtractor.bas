@@ -2954,18 +2954,18 @@ Public Sub M16_EmailWorkOrder()
     Set mail = ol.CreateItem(0)   ' olMailItem
 
     mail.Subject = "WO " & ord & " <> location " & addr & " " & suburb
-    Dim body As String
-    body = "Dear team," & vbCrLf & vbCrLf & _
-           "Hope you are well." & vbCrLf & vbCrLf & _
-           "Observation:" & vbCrLf & vbCrLf & _
-           "As promised the details of the job are below" & vbCrLf & vbCrLf & _
-           "During our review of WO " & ord & ", we identified the following issue that requires rectification:" & vbCrLf & vbCrLf & _
-           "Issue: " & issue & vbCrLf & _
-           "Location: " & addr & " (" & mapsLink & ") " & suburb & vbCrLf & vbCrLf & _
-           "It is ideal to have this addressed in next 24-48 hours" & vbCrLf & vbCrLf & _
-           "You can reply all this email to help provide the details from your perspective or details of completion along with any photos that you want to attach" & vbCrLf & vbCrLf & _
+    Dim html As String
+    html = "Dear team,<br><br>" & _
+           "Hope you are well.<br><br>" & _
+           "Observation:<br><br>" & _
+           "As promised the details of the job are below<br><br>" & _
+           "During our review of <b>WO " & ord & "</b>, we identified the following issue that requires rectification:<br><br>" & _
+           "<b>Issue:</b> " & issue & "<br>" & _
+           "<b>Location:</b> <a href=""" & mapsLink & """>" & addr & "</a> " & suburb & "<br><br>" & _
+           "It is ideal to have this addressed in next 24-48 hours<br><br>" & _
+           "You can reply all this email to help provide the details from your perspective or details of completion along with any photos that you want to attach<br><br>" & _
            "I hope this helps"
-    mail.Body = body
+    mail.HTMLBody = html
     mail.Display
 
     MsgBox "Outlook draft created for WO " & ord & "." & vbCrLf & _
