@@ -2963,7 +2963,7 @@ Public Sub M16_EmailWorkOrder()
            "<b>Issue:</b> " & issue & "<br>" & _
            "<b>Location:</b> <a href=""" & mapsLink & """>" & addr & "</a> " & suburb & "<br><br>" & _
            "It is ideal to have this addressed in next 24-48 hours<br><br>" & _
-           "<span style=""background-color:#FFFF00;"">You can reply all this email to help provide the details from your perspective or details of completion along with any photos that you want to attach</span><br><br>" & _
+           "You can <span style=""background-color:#FFFF00;"">reply all</span> this email to help provide the details from your perspective or details of completion along with any photos that you want to attach<br><br>" & _
            "I hope this helps"
     mail.HTMLBody = html
     mail.Display
