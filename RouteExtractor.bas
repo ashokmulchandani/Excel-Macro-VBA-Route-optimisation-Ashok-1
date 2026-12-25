@@ -2954,6 +2954,7 @@ Public Sub M16_EmailWorkOrder()
     Set mail = ol.CreateItem(0)   ' olMailItem
 
     mail.Subject = "WO " & ord & " <> location " & addr & " " & suburb
+    mail.CC = "RAPM.QualityAssurance@spotless.com.au"
     Dim html As String
     html = "Dear team,<br><br>" & _
            "Hope you are well.<br><br>" & _
