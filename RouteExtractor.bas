@@ -2884,6 +2884,94 @@ End Sub
 
 
 
+Public Sub M16_EmailWorkOrder()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim ord As String
+    ord = InputBox("Work order number for the email:", "Work order email")
+    If StrPtr(ord) = 0 Then Exit Sub
+    ord = Trim$(ord)
+    If Len(ord) = 0 Then Exit Sub
+    If IsNumeric(ord) Then
+        Do While Len(ord) < 8
+            ord = "0" & ord
+        Loop
+    End If
+
+    ' find the row on the active sheet (or the open route master)
+    Dim w As Workbook
+    Dim s As Worksheet
+    Dim cOrd As Long, cAddr As Long, cSub As Long, cJob As Long
+    Set s = Nothing
+    For Each w In Application.Workbooks
+        For Each s In w.Worksheets
+            cOrd = FindCol(s, "Order Number")
+            If cOrd > 0 Then
+                Dim lr As Long, i As Long
+                lr = s.Cells(s.Rows.Count, cOrd).End(xlUp).Row
+                For i = 2 To lr
+                    If StrComp(Trim$(SafeStr(s.Cells(i, cOrd).Value2)), ord, vbTextCompare) = 0 Then
+                        Exit For
+                    End If
+                Next i
+                If i <= lr Then Exit For
+            End If
+        Next w
+        If Not s Is Nothing And i <= lr Then Exit For
+    Next w
+    If s Is Nothing Or i > lr Then
+        MsgBox "Work order " & ord & " was not found on any open sheet.", vbExclamation, "Work order email"
+        Exit Sub
+    End If
+
+    cAddr = FindCol(s, "Address")
+    cSub = FindCol(s, "Building Suburb")
+    cJob = FindCol(s, "Task Title / Work Description")
+    Dim addr As String, suburb As String, issue As String
+    addr = ""
+    suburb = ""
+    issue = ""
+    If cAddr > 0 Then addr = SafeStr(s.Cells(i, cAddr).Value2)
+    If cSub > 0 Then suburb = SafeStr(s.Cells(i, cSub).Value2)
+    If cJob > 0 Then issue = SafeStr(s.Cells(i, cJob).Value2)
+
+    Dim mapsLink As String
+    mapsLink = "https://www.google.com/maps/search/?api=1&query=" & _
+               Application.WorksheetFunction.EncodeURL(addr & ", " & suburb & " NSW Australia")
+
+    ' build the Outlook draft
+    Dim ol As Object
+    Dim mail As Object
+    On Error Resume Next
+    Set ol = CreateObject("Outlook.Application")
+    If ol Is Nothing Then
+        MsgBox "Outlook is not available on this machine.", vbExclamation, "Work order email"
+        Exit Sub
+    End If
+    On Error GoTo 0
+    Set mail = ol.CreateItem(0)   ' olMailItem
+
+    mail.Subject = "WO " & ord & " <> location " & addr & " " & suburb
+    Dim body As String
+    body = "Dear team," & vbCrLf & vbCrLf & _
+           "Hope you are well." & vbCrLf & vbCrLf & _
+           "Observation:" & vbCrLf & vbCrLf & _
+           "As promised the details of the job are below" & vbCrLf & vbCrLf & _
+           "During our review of WO " & ord & ", we identified the following issue that requires rectification:" & vbCrLf & vbCrLf & _
+           "Issue: " & issue & vbCrLf & _
+           "Location: " & addr & " (" & mapsLink & ") " & suburb & vbCrLf & vbCrLf & _
+           "It is ideal to have this addressed in next 24-48 hours" & vbCrLf & vbCrLf & _
+           "You can reply all this email to help provide the details from your perspective or details of completion along with any photos that you want to attach" & vbCrLf & vbCrLf & _
+           "I hope this helps"
+    mail.Body = body
+    mail.Display
+
+    MsgBox "Outlook draft created for WO " & ord & "." & vbCrLf & _
+           "Edit the Issue line if needed, then send.", vbInformation, "Work order email"
+End Sub
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
