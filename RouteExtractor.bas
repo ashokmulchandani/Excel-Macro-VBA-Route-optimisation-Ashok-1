@@ -2387,13 +2387,13 @@ Private Sub MarkEasyJobsCore(ByVal ws As Worksheet, Optional ByVal quiet As Bool
                       "hinge", "hinges", "gate", "back yard", "front yard", "rear yard", _
                       "shower head", "flush", "button", "window", "windows", "cupboard", _
                       "pantry", "rehang", "realign", "cistern", "plug", "light fitting", _
-                      "light switch", "door light", "light", "screen door")
+                      "light switch", "door light", "light", "screen door", "door jamb", "door frame")
     Dim hardWords As Variant
     hardWords = Array("fuse", "spark", "burnt", "burning", "mould", "mold", "carpet", "rot", _
                       "trip hazard", "pas", "gain entry", "locksmith", "excavate", _
                       "underground", "hws", "hot water", "air con", "fence", "roof", "ceiling", _
                       "structural", "cracked", "sharp", "risk", "disabled", "safety", "asbestos", _
-                      "sliding door", "blocked", "block", "mains", "short circuit", "floor", _
+                      "blocked", "mains", "short circuit", "floor", _
                       "off the tracks", "tracks", "detached", "snapped", "must call", "dead", _
                       "banging", "noise", "drain", "supply")
 
@@ -2423,7 +2423,7 @@ Private Sub MarkEasyJobsCore(ByVal ws As Worksheet, Optional ByVal quiet As Bool
                 End If
             Next w
         End If
-        If easyHit And Not hardHit And Len(t) <= 200 Then
+        If easyHit And Not hardHit And Len(t) <= 280 Then
             ws.Cells(i, cJob).Interior.Color = RGB(198, 239, 206)
             marked = marked + 1
         End If
