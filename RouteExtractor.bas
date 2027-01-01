@@ -2989,10 +2989,16 @@ Public Sub M17_FindInMaster()
         Loop
     End If
 
-    FindInMasterCore ws, ord, False
+    Dim masterOnly As Boolean
+    masterOnly = (MsgBox("Search in the MASTER only?" & vbCrLf & _
+                         "Yes = master (ROUTE LOG / dated sheets)" & vbCrLf & _
+                         "No  = all open sheets", _
+                         vbYesNo + vbQuestion, "Find in master") = vbYes)
+
+    FindInMasterCore ws, ord, False, masterOnly
 End Sub
 
-Private Sub FindInMasterCore(ByVal ws As Worksheet, ByVal ord As String, Optional ByVal quiet As Boolean = False)
+Private Sub FindInMasterCore(ByVal ws As Worksheet, ByVal ord As String, Optional ByVal quiet As Boolean = False, Optional ByVal masterOnly As Boolean = True)
     On Error GoTo fail
     ' locate the route master among the open workbooks
     Dim w As Workbook
@@ -3008,9 +3014,18 @@ Private Sub FindInMasterCore(ByVal ws As Worksheet, ByVal ord As String, Optiona
         Dim w2 As Worksheet
         For Each w In Application.Workbooks
             For Each w2 In w.Worksheets
-                If FindCol(w2, "Order Number") > 0 And FindCol(w2, "Phone") > 0 Then
-                    Set logWs = w2
-                    Exit For
+                If masterOnly Then
+                    ' dated master sheets only (e.g. 22-12-2026)
+                    If w2.Name Like "##-##-####" And FindCol(w2, "Order Number") > 0 Then
+                        Set logWs = w2
+                        Exit For
+                    End If
+                Else
+                    ' any sheet with the route columns
+                    If FindCol(w2, "Order Number") > 0 And FindCol(w2, "Phone") > 0 Then
+                        Set logWs = w2
+                        Exit For
+                    End If
                 End If
             Next w2
             If Not logWs Is Nothing Then Exit For
