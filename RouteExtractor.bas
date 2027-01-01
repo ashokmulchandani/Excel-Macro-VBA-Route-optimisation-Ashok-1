@@ -2973,6 +2973,113 @@ Public Sub M16_EmailWorkOrder()
            "Edit the Issue line if needed, then send.", vbInformation, "Work order email"
 End Sub
 
+Public Sub M17_FindInMaster()
+    Dim ws As Worksheet
+    Set ws = ActiveSheet
+    If ws Is Nothing Then Exit Sub
+
+    Dim ord As String
+    ord = InputBox("Work order number OR phone number to find in the route master:", "Find in master")
+    If StrPtr(ord) = 0 Then Exit Sub
+    ord = Trim$(ord)
+    If Len(ord) = 0 Then Exit Sub
+    If IsNumeric(ord) Then
+        Do While Len(ord) < 8
+            ord = "0" & ord
+        Loop
+    End If
+
+    FindInMasterCore ws, ord, False
+End Sub
+
+Private Sub FindInMasterCore(ByVal ws As Worksheet, ByVal ord As String, Optional ByVal quiet As Boolean = False)
+    On Error GoTo fail
+    ' locate the route master among the open workbooks
+    Dim w As Workbook
+    Dim logWs As Worksheet
+    Set logWs = Nothing
+    For Each w In Application.Workbooks
+        On Error Resume Next
+        Set logWs = w.Worksheets("ROUTE LOG")
+        On Error GoTo fail
+        If Not logWs Is Nothing Then Exit For
+    Next w
+    If logWs Is Nothing Then
+        Dim w2 As Worksheet
+        For Each w In Application.Workbooks
+            For Each w2 In w.Worksheets
+                If FindCol(w2, "Order Number") > 0 And FindCol(w2, "Phone") > 0 Then
+                    Set logWs = w2
+                    Exit For
+                End If
+            Next w2
+            If Not logWs Is Nothing Then Exit For
+        Next w
+    End If
+    If logWs Is Nothing Then
+        WarnOrRaise quiet, "No open route master found." & vbCrLf & _
+                    "Open the route master file and run again.", "Find in master"
+        Exit Sub
+    End If
+
+    Dim mOrd As Long, mPhone As Long
+    mOrd = FindCol(logWs, "Order Number")
+    mPhone = FindCol(logWs, "Phone")
+    If mOrd = 0 And mPhone = 0 Then
+        WarnOrRaise quiet, "The master sheet has no Order Number or Phone column.", "Find in master"
+        Exit Sub
+    End If
+
+    ' highlight every matching cell in yellow - no data is copied
+    Dim lastR As Long
+    lastR = logWs.Cells(logWs.Rows.Count, mOrd).End(xlUp).Row
+    Dim i As Long
+    Dim cnt As Long
+    Dim firstRow As Long
+    Dim firstCol As Long
+    firstRow = 0
+    For i = 2 To lastR
+        If mOrd > 0 And StrComp(Trim$(SafeStr(logWs.Cells(i, mOrd).Value2)), ord, vbTextCompare) = 0 Then
+            logWs.Cells(i, mOrd).Interior.Color = RGB(255, 255, 0)
+            cnt = cnt + 1
+            If firstRow = 0 Then
+                firstRow = i
+                firstCol = mOrd
+            End If
+        ElseIf mPhone > 0 And PhoneMatch(SafeStr(logWs.Cells(i, mPhone).Value2), ord) Then
+            logWs.Cells(i, mPhone).Interior.Color = RGB(255, 255, 0)
+            cnt = cnt + 1
+            If firstRow = 0 Then
+                firstRow = i
+                firstCol = mPhone
+            End If
+        End If
+    Next i
+
+    If cnt = 0 Then
+        If Not quiet Then MsgBox "Work order / phone " & ord & " was not found in the route master.", vbExclamation, "Find in master"
+        Exit Sub
+    End If
+    ' jump to the first found cell
+    On Error Resume Next
+    logWs.Activate
+    Application.Goto logWs.Cells(firstRow, firstCol), True
+    On Error GoTo fail
+    If Not quiet Then
+        MsgBox "Found " & cnt & " row(s) for " & ord & " - highlighted YELLOW in the master.", _
+               vbInformation, "Find in master"
+    End If
+    Exit Sub
+
+fail:
+    TraceLog "FIND IN MASTER FAIL: " & Err.Number & " " & Err.Description & " (line " & Erl & ")"
+    If quiet Then
+        Err.Raise Err.Number, "RouteExtractor", Err.Description
+    Else
+        MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Find in master"
+    End If
+End Sub
+
 Public Sub M8_PrepAuditSheet()
     Dim ws As Worksheet
     Set ws = ActiveSheet
